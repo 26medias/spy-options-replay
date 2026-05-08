@@ -30,6 +30,15 @@ function setReplayEnabled(v: boolean) {
         replay: { ...settings.value.replay, enabled: v },
     };
 }
+function setReplaySpeed(v: number) {
+    settings.value = {
+        ...settings.value,
+        replay: { ...settings.value.replay, speedSec: v },
+    };
+}
+function toggleReplayPlay() {
+    explorer.playing.value = !explorer.playing.value;
+}
 function onSetType(t: ContractType) {
     explorer.setType(t);
     settings.value = { ...settings.value, ctype: t };
@@ -42,6 +51,8 @@ function onSetType(t: ContractType) {
             :settings="settings"
             :loading="explorer.loading.value"
             :error-msg="explorer.errorMsg.value"
+            :playing="explorer.playing.value"
+            :at-replay-end="explorer.atReplayEnd.value"
             @load="explorer.loadSpy"
             @clear-error="explorer.errorMsg.value = null"
             @update:date="setDate"
@@ -49,6 +60,9 @@ function onSetType(t: ContractType) {
             @update:show-spy="setShowSpy"
             @update:show-mc="setShowMc"
             @update:replay-enabled="setReplayEnabled"
+            @update:replay-speed="setReplaySpeed"
+            @replay-toggle-play="toggleReplayPlay"
+            @replay-restart="explorer.restart"
         />
 
         <main class="main">

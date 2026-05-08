@@ -7,16 +7,21 @@ const props = defineProps<{
     settings: Settings;
     loading: boolean;
     errorMsg: string | null;
+    playing: boolean;
+    atReplayEnd: boolean;
 }>();
 
 const emit = defineEmits<{
     load: [];
     'clear-error': [];
-    'update:date':       [v: string];
-    'update:timeframe':  [v: Timeframe];
-    'update:show-spy':   [v: boolean];
-    'update:show-mc':    [v: boolean];
+    'update:date':           [v: string];
+    'update:timeframe':      [v: Timeframe];
+    'update:show-spy':       [v: boolean];
+    'update:show-mc':        [v: boolean];
     'update:replay-enabled': [v: boolean];
+    'update:replay-speed':   [v: number];
+    'replay-toggle-play':    [];
+    'replay-restart':        [];
 }>();
 
 // Computed at component setup. The cutoff (10pm ET) is rare enough to justify
@@ -106,6 +111,35 @@ function navigate(direction: -1 | 1) {
                 : 'Replay is minute-only'"
             @click="emit('update:replay-enabled', !settings.replay.enabled)"
         >Replay</button>
+
+        <div v-if="settings.replay.enabled" class="replay-ctrls">
+            <button
+                class="navbtn play"
+                :title="playing ? 'Pause (Space)' : 'Play (Space)'"
+                @click="emit('replay-toggle-play')"
+            >{{ playing ? '⏸' : '▶' }}</button>
+
+            <input
+                class="speed"
+                type="range"
+                min="0.2"
+                max="5"
+                step="0.1"
+                :value="settings.replay.speedSec"
+                @input="emit(
+                    'update:replay-speed',
+                    Number(($event.target as HTMLInputElement).value),
+                )"
+            />
+            <span class="speed-lbl">{{ settings.replay.speedSec.toFixed(1) }}s/bar</span>
+
+            <button
+                class="navbtn"
+                :disabled="!atReplayEnd"
+                title="Restart from 9:30"
+                @click="emit('replay-restart')"
+            >↺</button>
+        </div>
 
         <button class="load" :disabled="loading" @click="emit('load')">
             {{ loading ? 'Loading…' : 'Load ▶' }}
@@ -225,4 +259,25 @@ function navigate(direction: -1 | 1) {
 .navbtn:disabled { opacity: 0.35; cursor: default; }
 
 .replay-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.replay-ctrls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.replay-ctrls .speed {
+    width: 110px;
+    accent-color: var(--accent);
+}
+.replay-ctrls .speed-lbl {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-dim);
+    min-width: 56px;
+    text-align: right;
+}
+.navbtn.play {
+    min-width: 30px;
+    text-align: center;
+}
 </style>
