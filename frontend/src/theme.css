@@ -1,0 +1,30 @@
+:root {
+  --bg:          #0d0f17;
+  --surface:     #13151f;
+  --surface2:    #1a1d2e;
+  --border:      #252837;
+  --accent:      #6366f1;
+  --accent-2:    #818cf8;
+  --green:       #22c55e;
+  --red:         #ef4444;
+  --amber:       #fbbf24;
+  --text:        #e2e8f0;
+  --text-dim:    #94a3b8;
+  --text-dimmer: #475569;
+  --r:           6px;
+  --font:        'Inter', system-ui, -apple-system, sans-serif;
+  --mono:        'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body, #app {
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+button { font-family: inherit; }

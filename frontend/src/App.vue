@@ -1,0 +1,91 @@
+<script setup lang="ts">
+import TopBar from './components/TopBar.vue';
+import ChartStack from './components/ChartStack.vue';
+import EntryPanel from './components/EntryPanel.vue';
+import StatsPanel from './components/StatsPanel.vue';
+import { useSettings, type Timeframe, type ContractType } from './composables/useSettings';
+import { useExplorer } from './composables/useExplorer';
+
+const settings = useSettings();
+const explorer = useExplorer(() => settings.value);
+
+function setDate(v: string) {
+    settings.value = { ...settings.value, date: v };
+}
+function setTimeframe(v: Timeframe) {
+    explorer.spyBars.value = [];
+    explorer.entry.value = null;
+    explorer.mc.value = null;
+    settings.value = { ...settings.value, timeframe: v };
+}
+function onSetType(t: ContractType) {
+    explorer.setType(t);
+    settings.value = { ...settings.value, ctype: t };
+}
+</script>
+
+<template>
+    <div class="app">
+        <TopBar
+            :settings="settings"
+            :loading="explorer.loading.value"
+            :error-msg="explorer.errorMsg.value"
+            @load="explorer.loadSpy"
+            @clear-error="explorer.errorMsg.value = null"
+            @update:date="setDate"
+            @update:timeframe="setTimeframe"
+        />
+
+        <main class="main">
+            <ChartStack
+                :spy-bars="explorer.spyBars.value"
+                :entry="explorer.entry.value"
+                :strike="explorer.strike.value"
+                :opt-bars="explorer.optBars.value"
+                :entry-opt-price="explorer.entryOptPrice.value"
+                :mc="explorer.mc.value"
+                :timeframe="settings.timeframe"
+                @select-entry="explorer.selectEntry"
+                @hover-price="explorer.setHoverPrice"
+            />
+            <aside class="sidebar">
+                <EntryPanel
+                    v-if="explorer.entry.value"
+                    :entry="explorer.entry.value"
+                    :ctype="explorer.ctype.value"
+                    :strikes="explorer.strikes.value"
+                    :strike="explorer.strike.value"
+                    :timeframe="settings.timeframe"
+                    @set-type="onSetType"
+                    @select-strike="explorer.selectStrike"
+                />
+                <StatsPanel
+                    v-if="explorer.entryOptPrice.value !== null && explorer.entry.value"
+                    :ticker="explorer.ticker.value"
+                    :expiry="explorer.expiry.value"
+                    :entry-opt-price="explorer.entryOptPrice.value"
+                    :entry-ts-sec="explorer.entry.value.tsSec"
+                    :opt-bars="explorer.optBars.value"
+                    :hover-price="explorer.hoverPrice.value"
+                    :n-contracts="explorer.nContracts.value"
+                    :capital="explorer.capital.value"
+                    :timeframe="settings.timeframe"
+                />
+                <div v-if="!explorer.entry.value" class="placeholder">
+                    click a candle to set entry
+                </div>
+            </aside>
+        </main>
+    </div>
+</template>
+
+<style scoped>
+.app { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+.main { flex: 1; display: flex; min-height: 0; padding: 12px; gap: 10px; }
+.sidebar { width: 280px; flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; }
+.placeholder {
+    flex: 1; background: var(--surface);
+    border: 1px dashed var(--border); border-radius: var(--r);
+    display: grid; place-items: center; color: var(--text-dimmer); padding: 28px 14px; text-align: center;
+}
+</style>

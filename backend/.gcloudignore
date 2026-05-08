@@ -1,0 +1,15 @@
+.gcloudignore
+.git
+.gitignore
+.gitattributes
+
+node_modules/
+dist/
+*.tsbuildinfo
+
+.env
+.env.*
+!.env.example
+
+tests/
+vitest.config.ts

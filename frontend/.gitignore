@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env.local
+*.log
+*.tsbuildinfo
+vite.config.d.ts
+vite.config.js
+src/**/*.js
+
+# The root .gitignore has a broad `lib/` entry (Python venv). Un-ignore our TS lib folder
+# (but only .ts files — .js are vue-tsc artifacts that should stay ignored).
+!src/lib/
+!src/lib/*.ts
