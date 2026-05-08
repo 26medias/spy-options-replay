@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue';
+import { computed, ref, watch, onScopeDispose } from 'vue';
 import {
     fetchSpy,
     fetchExpiry,
@@ -9,7 +9,8 @@ import {
     type McResponse,
 } from './useApi';
 import { buildTicker } from '../lib/ticker';
-import { clipBarsToCursor, clipMcToCursor } from '../lib/replay';
+import { clipBarsToCursor, clipMcToCursor, tickReducer } from '../lib/replay';
+import { etFormat, etTimestamp } from '../lib/time';
 import type { Settings } from './useSettings';
 
 export interface EntryPoint {
@@ -61,6 +62,95 @@ export function useExplorer(settings: () => Settings) {
     const visibleMc = computed<McResponse | null>(() =>
         clipMcToCursor(mc.value, effectiveCursor.value) as McResponse | null,
     );
+
+    /**
+     * The cursor value just before 9:30 ET on the trading day inferred
+     * from the first SPY bar. Null if `bars` is empty.
+     */
+    function preMarketSentinel(bars: Bar[]): number | null {
+        if (!bars.length) return null;
+        const day = etFormat(Math.floor(bars[0].t / 1000), 'daily');
+        // etTimestamp returns Unix seconds; -1 ms gives a strictly-before sentinel.
+        return etTimestamp(day, 9, 30) * 1000 - 1;
+    }
+
+    /** Has the cursor reached the last available bar? */
+    const atReplayEnd = computed<boolean>(() => {
+        if (!settings().replay.enabled || cursorTs.value === null) return false;
+        if (!spyBars.value.length) return false;
+        return cursorTs.value >= spyBars.value[spyBars.value.length - 1].t;
+    });
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    function clearTimer() {
+        if (timer !== null) {
+            clearTimeout(timer);
+            timer = null;
+        }
+    }
+
+    function tick() {
+        if (!playing.value || !settings().replay.enabled) {
+            clearTimer();
+            return;
+        }
+        const next = tickReducer(
+            { cursorTs: cursorTs.value, playing: playing.value },
+            spyBars.value,
+        );
+        cursorTs.value = next.cursorTs;
+        playing.value  = next.playing;
+        if (next.playing) scheduleTick();
+        else clearTimer();
+    }
+
+    function scheduleTick() {
+        clearTimer();
+        timer = setTimeout(tick, settings().replay.speedSec * 1000);
+    }
+
+    /** Rewind cursor to the pre-9:30 sentinel and pause. */
+    function restart() {
+        cursorTs.value = preMarketSentinel(spyBars.value);
+        playing.value  = false;
+        clearTimer();
+    }
+
+    // Watcher: replay.enabled flips
+    watch(
+        () => settings().replay.enabled,
+        (en) => {
+            if (en) {
+                cursorTs.value = preMarketSentinel(spyBars.value);
+                playing.value  = false;
+            } else {
+                cursorTs.value = null;
+                playing.value  = false;
+                clearTimer();
+            }
+        },
+        { immediate: true },
+    );
+
+    // Watcher: spyBars changes (new day loaded). If replay is on, re-clamp
+    // the cursor so we always start the new day at pre-9:30.
+    watch(spyBars, () => {
+        if (settings().replay.enabled) {
+            cursorTs.value = preMarketSentinel(spyBars.value);
+            playing.value  = false;
+            clearTimer();
+        }
+    });
+
+    // Watcher: playing flips → start/stop the timer.
+    watch(playing, (p) => {
+        if (p) scheduleTick();
+        else clearTimer();
+    });
+
+    // Cleanup on scope disposal (component unmount).
+    onScopeDispose(clearTimer);
 
     // Derived
     const nContracts = computed(() => {
@@ -197,7 +287,8 @@ export function useExplorer(settings: () => Settings) {
         hoverPrice,
         nContracts, capital,
         loading, errorMsg,
-        playing, cursorTs,
+        playing, cursorTs, atReplayEnd,
         loadSpy, selectEntry, setType, selectStrike, setHoverPrice,
+        restart,
     };
 }
