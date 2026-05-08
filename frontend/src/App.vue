@@ -80,6 +80,7 @@ function onSetType(t: ContractType) {
             :error-msg="explorer.errorMsg.value"
             :playing="explorer.playing.value"
             :at-replay-end="explorer.atReplayEnd.value"
+            :can-play="explorer.spyBars.value.length > 0"
             @load="explorer.loadSpy"
             @clear-error="explorer.errorMsg.value = null"
             @update:date="setDate"

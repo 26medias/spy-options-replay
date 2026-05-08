@@ -9,6 +9,7 @@ const props = defineProps<{
     errorMsg: string | null;
     playing: boolean;
     atReplayEnd: boolean;
+    canPlay: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -115,6 +116,7 @@ function navigate(direction: -1 | 1) {
         <div v-if="settings.replay.enabled" class="replay-ctrls">
             <button
                 class="navbtn play"
+                :disabled="!canPlay || atReplayEnd"
                 :title="playing ? 'Pause (Space)' : 'Play (Space)'"
                 @click="emit('replay-toggle-play')"
             >{{ playing ? '⏸' : '▶' }}</button>
