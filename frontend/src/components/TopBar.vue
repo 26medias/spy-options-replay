@@ -278,8 +278,28 @@ function navigate(direction: -1 | 1) {
     min-width: 56px;
     text-align: right;
 }
+/* Primary action when replay is enabled — bigger, accent-coloured so it
+   reads as the main thing to click. */
 .navbtn.play {
-    min-width: 30px;
+    min-width: 36px;
+    height: 30px;
+    padding: 0 10px;
+    font-size: 16px;
+    line-height: 1;
     text-align: center;
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    font-weight: 700;
+}
+.navbtn.play:hover:not(:disabled) {
+    opacity: 0.85;
+    color: #fff;
+    border-color: var(--accent);
+}
+.navbtn.play:disabled {
+    background: var(--bg);
+    color: var(--text-dim);
+    border-color: var(--border);
 }
 </style>
