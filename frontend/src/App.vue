@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onMounted, onBeforeUnmount } from 'vue';
 import TopBar from './components/TopBar.vue';
 import ChartStack from './components/ChartStack.vue';
 import EntryPanel from './components/EntryPanel.vue';
@@ -9,6 +10,25 @@ import { useExplorer } from './composables/useExplorer';
 const settings = useSettings();
 const explorer = useExplorer(() => settings.value);
 
+function isEditableTarget(el: Element | null): boolean {
+    if (!el) return false;
+    const tag = el.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if ((el as HTMLElement).isContentEditable) return true;
+    return false;
+}
+
+function onKeyDown(e: KeyboardEvent) {
+    if (e.key !== ' ') return;
+    if (!settings.value.replay.enabled) return;
+    if (isEditableTarget(document.activeElement)) return;
+    e.preventDefault();
+    explorer.playing.value = !explorer.playing.value;
+}
+
+onMounted(() => window.addEventListener('keydown', onKeyDown));
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
+
 function setDate(v: string) {
     settings.value = { ...settings.value, date: v };
 }
@@ -16,7 +36,14 @@ function setTimeframe(v: Timeframe) {
     explorer.spyBars.value = [];
     explorer.entry.value = null;
     explorer.mc.value = null;
-    settings.value = { ...settings.value, timeframe: v };
+    settings.value = {
+        ...settings.value,
+        timeframe: v,
+        // Replay is minute-only: switching to daily must clear it.
+        replay: v === 'daily'
+            ? { ...settings.value.replay, enabled: false }
+            : settings.value.replay,
+    };
 }
 function setShowSpy(v: boolean) {
     settings.value = { ...settings.value, showSpy: v };
