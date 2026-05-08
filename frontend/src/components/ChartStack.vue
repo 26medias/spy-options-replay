@@ -55,6 +55,8 @@ const props = defineProps<{
     timeframe: 'minute' | 'daily';
     showSpy: boolean;
     showMc:  boolean;
+    /** Bumped by useExplorer on a fresh fetch — triggers a one-time refit. */
+    dataVersion: number;
 }>();
 
 const emit = defineEmits<{
@@ -239,7 +241,8 @@ function applySpyData() {
         open: b.o, high: b.h, low: b.l, close: b.c,
     }));
     spySeries.setData(data);
-    chart?.timeScale().fitContent();
+    // Time-axis auto-fit happens only on fresh `dataVersion` bumps, never on
+    // replay ticks — see the dataVersion watcher below.
 }
 
 function applyMarkers() {
@@ -357,8 +360,6 @@ function applyOptData() {
             title: 'entry',
         });
     }
-
-    chart?.timeScale().fitContent();
 }
 
 /**
@@ -469,6 +470,13 @@ watch(() => props.showMc, (show) => {
     } else {
         unmountMcSeries();
     }
+});
+
+// Refit only on a real data load (incremented in useExplorer.loadSpy).
+// Replay ticks grow `spyBars` without bumping the version, so the user's
+// pan/zoom is preserved between candles.
+watch(() => props.dataVersion, () => {
+    chart?.timeScale().fitContent();
 });
 
 watch(() => props.timeframe, () => {

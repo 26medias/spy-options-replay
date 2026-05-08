@@ -104,6 +104,7 @@ function onSetType(t: ContractType) {
                 :timeframe="settings.timeframe"
                 :show-spy="settings.showSpy"
                 :show-mc="settings.showMc"
+                :data-version="explorer.dataVersion.value"
                 @select-entry="explorer.selectEntry"
                 @hover-price="explorer.setHoverPrice"
             />

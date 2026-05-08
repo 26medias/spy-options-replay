@@ -44,6 +44,13 @@ export function useExplorer(settings: () => Settings) {
     const loading = ref(false);
     const errorMsg = ref<string | null>(null);
 
+    /**
+     * Bumped each time `loadSpy` finishes a fresh fetch. ChartStack watches
+     * this to refit the time axis only on real data loads — replay ticks
+     * grow `spyBars` without bumping it, so the user's pan/zoom is preserved.
+     */
+    const dataVersion = ref(0);
+
     // Replay state (session-only — NOT persisted)
     const playing  = ref(false);
     const cursorTs = ref<number | null>(null); // unix ms
@@ -185,6 +192,7 @@ export function useExplorer(settings: () => Settings) {
         try {
             const s = settings();
             spyBars.value = await fetchSpy(s.date, s.timeframe);
+            dataVersion.value++;
             if (!spyBars.value.length) errorMsg.value = 'No SPY data for this date.';
             // MC is auxiliary: fire-and-handle independently. Failure
             // does not surface in errorMsg or affect spyBars rendering.
@@ -287,6 +295,7 @@ export function useExplorer(settings: () => Settings) {
         hoverPrice,
         nContracts, capital,
         loading, errorMsg,
+        dataVersion,
         playing, cursorTs, atReplayEnd,
         loadSpy, selectEntry, setType, selectStrike, setHoverPrice,
         restart,
