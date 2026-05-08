@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { nextBarAfter } from './replay';
 import { tickReducer, type ReplayState } from './replay';
+import { clipBarsToCursor, clipMcToCursor } from './replay';
 
 describe('nextBarAfter', () => {
     const bars = [
@@ -56,5 +57,51 @@ describe('tickReducer', () => {
         }
         expect(seen).toEqual([100, 200, 300, 300]);
         expect(s.playing).toBe(false);
+    });
+});
+
+describe('clipBarsToCursor', () => {
+    const bars = [{ t: 100 }, { t: 200 }, { t: 300 }];
+
+    it('returns input untouched when cursor is null', () => {
+        expect(clipBarsToCursor(bars, null)).toBe(bars);
+    });
+
+    it('returns bars with t <= cursor', () => {
+        expect(clipBarsToCursor(bars, 250)).toEqual([{ t: 100 }, { t: 200 }]);
+        expect(clipBarsToCursor(bars, 300)).toEqual(bars);
+    });
+
+    it('returns empty when cursor is before all bars', () => {
+        expect(clipBarsToCursor(bars, 50)).toEqual([]);
+    });
+
+    it('returns empty when input is empty', () => {
+        expect(clipBarsToCursor([], 100)).toEqual([]);
+    });
+});
+
+describe('clipMcToCursor', () => {
+    const mc = {
+        fast: [{ t: 100, v: 10 }, { t: 200, v: 20 }, { t: 300, v: 30 }],
+        mid:  [{ t: 50,  v: 5  }, { t: 250, v: 25 }],
+        slow: [{ t: 0,   v: 0  }],
+    };
+
+    it('returns input untouched when cursor is null', () => {
+        expect(clipMcToCursor(mc, null)).toBe(mc);
+    });
+
+    it('returns null when input is null', () => {
+        expect(clipMcToCursor(null, 200)).toBeNull();
+    });
+
+    it('clips each tier independently', () => {
+        const out = clipMcToCursor(mc, 200);
+        expect(out).toEqual({
+            fast: [{ t: 100, v: 10 }, { t: 200, v: 20 }],
+            mid:  [{ t: 50,  v: 5  }],
+            slow: [{ t: 0,   v: 0  }],
+        });
     });
 });

@@ -49,3 +49,39 @@ export function tickReducer(
     }
     return { cursorTs: next, playing: state.playing };
 }
+
+/**
+ * Clip a sorted-by-`t` array to entries whose `t` is <= `cursor`.
+ * When `cursor` is null, returns the input reference (cheap pass-through
+ * lets Vue's reactivity treat it as identity).
+ */
+export function clipBarsToCursor<T extends { t: number }>(
+    items:  T[],
+    cursor: number | null,
+): T[] {
+    if (cursor === null) return items;
+    return items.filter((b) => b.t <= cursor);
+}
+
+/**
+ * Clip an `McResponse`-shaped value (or null) by cursor, applying
+ * `clipBarsToCursor` to each tier. Mirrors `clipBarsToCursor`'s null
+ * pass-through.
+ */
+export interface McLikeResponse {
+    fast: { t: number; v: number }[];
+    mid:  { t: number; v: number }[];
+    slow: { t: number; v: number }[];
+}
+export function clipMcToCursor(
+    mc:     McLikeResponse | null,
+    cursor: number | null,
+): McLikeResponse | null {
+    if (mc === null) return null;
+    if (cursor === null) return mc;
+    return {
+        fast: clipBarsToCursor(mc.fast, cursor),
+        mid:  clipBarsToCursor(mc.mid,  cursor),
+        slow: clipBarsToCursor(mc.slow, cursor),
+    };
+}
