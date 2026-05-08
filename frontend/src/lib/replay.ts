@@ -23,3 +23,29 @@ export function nextBarAfter(
     }
     return null;
 }
+
+export interface ReplayState {
+    cursorTs: number | null;
+    playing:  boolean;
+}
+
+/**
+ * Pure state transition for one replay tick. The engine in `useExplorer`
+ * wraps a `setTimeout` around this function — keeping the transition pure
+ * means the cursor logic is fully covered without timer plumbing.
+ *
+ * - On a normal advance, returns the next bar's timestamp; `playing`
+ *   carries through unchanged.
+ * - When there is no next bar (end of session), pins the cursor to its
+ *   current value and flips `playing` to false ("auto-pause, stay revealed").
+ */
+export function tickReducer(
+    state: ReplayState,
+    bars:  { t: number }[],
+): ReplayState {
+    const next = nextBarAfter(state.cursorTs, bars);
+    if (next === null) {
+        return { cursorTs: state.cursorTs, playing: false };
+    }
+    return { cursorTs: next, playing: state.playing };
+}
