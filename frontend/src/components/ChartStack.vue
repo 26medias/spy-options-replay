@@ -46,12 +46,12 @@ function gradientColor(v: number): string {
 }
 
 const props = defineProps<{
-    spyBars: Bar[];
+    spyBars: Bar[];        // already-clipped (visibleSpyBars from useExplorer)
     entry: EntryPoint | null;
     strike: number | null;
-    optBars: Bar[];
+    optBars: Bar[];        // already-clipped (visibleOptBars from useExplorer)
     entryOptPrice: number | null;
-    mc: McResponse | null;
+    mc: McResponse | null; // already-clipped (visibleMc from useExplorer)
     timeframe: 'minute' | 'daily';
 }>();
 

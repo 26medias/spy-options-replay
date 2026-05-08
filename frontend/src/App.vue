@@ -38,12 +38,12 @@ function onSetType(t: ContractType) {
 
         <main class="main">
             <ChartStack
-                :spy-bars="explorer.spyBars.value"
+                :spy-bars="explorer.visibleSpyBars.value"
                 :entry="explorer.entry.value"
                 :strike="explorer.strike.value"
-                :opt-bars="explorer.optBars.value"
+                :opt-bars="explorer.visibleOptBars.value"
                 :entry-opt-price="explorer.entryOptPrice.value"
-                :mc="explorer.mc.value"
+                :mc="explorer.visibleMc.value"
                 :timeframe="settings.timeframe"
                 @select-entry="explorer.selectEntry"
                 @hover-price="explorer.setHoverPrice"
