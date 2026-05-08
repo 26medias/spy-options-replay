@@ -234,6 +234,11 @@ function makeChart() {
     chart.timeScale().subscribeVisibleTimeRangeChange(updateOverlayLines);
 }
 
+// Tracks the last `dataVersion` we've fit-to. Bumped only by `loadSpy`, so
+// replay ticks (which grow `spyBars` without changing dataVersion) reuse
+// the user's current pan/zoom; a fresh load triggers exactly one refit.
+let lastFitVersion = -1;
+
 function applySpyData() {
     if (!spySeries) return;
     const data: CandlestickData[] = props.spyBars.map((b) => ({
@@ -241,8 +246,10 @@ function applySpyData() {
         open: b.o, high: b.h, low: b.l, close: b.c,
     }));
     spySeries.setData(data);
-    // Time-axis auto-fit happens only on fresh `dataVersion` bumps, never on
-    // replay ticks — see the dataVersion watcher below.
+    if (props.dataVersion !== lastFitVersion) {
+        chart?.timeScale().fitContent();
+        lastFitVersion = props.dataVersion;
+    }
 }
 
 function applyMarkers() {
@@ -472,12 +479,6 @@ watch(() => props.showMc, (show) => {
     }
 });
 
-// Refit only on a real data load (incremented in useExplorer.loadSpy).
-// Replay ticks grow `spyBars` without bumping the version, so the user's
-// pan/zoom is preserved between candles.
-watch(() => props.dataVersion, () => {
-    chart?.timeScale().fitContent();
-});
 
 watch(() => props.timeframe, () => {
     if (!container.value) return;
