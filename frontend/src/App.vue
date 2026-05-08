@@ -19,11 +19,18 @@ function isEditableTarget(el: Element | null): boolean {
 }
 
 function onKeyDown(e: KeyboardEvent) {
-    if (e.key !== ' ') return;
-    if (!settings.value.replay.enabled) return;
     if (isEditableTarget(document.activeElement)) return;
-    e.preventDefault();
-    explorer.playing.value = !explorer.playing.value;
+    if (e.key === ' ') {
+        if (!settings.value.replay.enabled) return;
+        e.preventDefault();
+        explorer.playing.value = !explorer.playing.value;
+        return;
+    }
+    if (e.key === 'Escape') {
+        if (!explorer.entry.value) return;
+        e.preventDefault();
+        explorer.clearEntry();
+    }
 }
 
 onMounted(() => window.addEventListener('keydown', onKeyDown));

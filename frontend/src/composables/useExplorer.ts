@@ -288,6 +288,12 @@ export function useExplorer(settings: () => Settings) {
         hoverPrice.value = p;
     }
 
+    /** Drop the entry pin and all option-contract state. */
+    function clearEntry() {
+        entry.value = null;
+        resetEntryDownstream();
+    }
+
     return {
         spyBars, entry, mc,
         visibleSpyBars, visibleOptBars, visibleMc,
@@ -298,6 +304,6 @@ export function useExplorer(settings: () => Settings) {
         dataVersion,
         playing, cursorTs, atReplayEnd,
         loadSpy, selectEntry, setType, selectStrike, setHoverPrice,
-        restart,
+        restart, clearEntry,
     };
 }
