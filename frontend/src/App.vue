@@ -45,6 +45,8 @@ function onSetType(t: ContractType) {
                 :entry-opt-price="explorer.entryOptPrice.value"
                 :mc="explorer.visibleMc.value"
                 :timeframe="settings.timeframe"
+                :show-spy="settings.showSpy"
+                :show-mc="settings.showMc"
                 @select-entry="explorer.selectEntry"
                 @hover-price="explorer.setHoverPrice"
             />

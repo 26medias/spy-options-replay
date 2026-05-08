@@ -46,13 +46,15 @@ function gradientColor(v: number): string {
 }
 
 const props = defineProps<{
-    spyBars: Bar[];        // already-clipped (visibleSpyBars from useExplorer)
+    spyBars: Bar[];
     entry: EntryPoint | null;
     strike: number | null;
-    optBars: Bar[];        // already-clipped (visibleOptBars from useExplorer)
+    optBars: Bar[];
     entryOptPrice: number | null;
-    mc: McResponse | null; // already-clipped (visibleMc from useExplorer)
+    mc: McResponse | null;
     timeframe: 'minute' | 'daily';
+    showSpy: boolean;
+    showMc:  boolean;
 }>();
 
 const emit = defineEmits<{
@@ -114,6 +116,74 @@ function updateOverlayLines() {
         : null;
 }
 
+function mountSpySeries() {
+    if (!chart || spySeries) return;
+    spySeries = chart.addSeries(CandlestickSeries, {
+        upColor: '#22c55e',
+        downColor: '#ef4444',
+        borderVisible: false,
+        wickUpColor: '#22c55e',
+        wickDownColor: '#ef4444',
+    });
+}
+
+function unmountSpySeries() {
+    if (!chart) return;
+    if (spyMarkers) {
+        spyMarkers.setMarkers([]);
+        spyMarkers = null;
+    }
+    if (entrySpyLn && spySeries) {
+        spySeries.removePriceLine(entrySpyLn);
+        entrySpyLn = null;
+    }
+    if (strikeLn && spySeries) {
+        spySeries.removePriceLine(strikeLn);
+        strikeLn = null;
+    }
+    if (spySeries) {
+        chart.removeSeries(spySeries);
+        spySeries = null;
+    }
+}
+
+function mountMcSeries() {
+    if (!chart || mcFastSeries) return;
+    const mcSeriesOptions = {
+        lineWidth: 2 as const,
+        priceFormat: { type: 'price' as const, precision: 1, minMove: 0.1 },
+        autoscaleInfoProvider: () => ({
+            priceRange: { minValue: 0, maxValue: 100 },
+        }),
+        lastValueVisible: false,
+        priceLineVisible: false,
+    };
+    mcFastSeries = chart.addSeries(LineSeries, mcSeriesOptions, 1);
+    mcMidSeries  = chart.addSeries(LineSeries, mcSeriesOptions, 2);
+    mcSlowSeries = chart.addSeries(LineSeries, mcSeriesOptions, 3);
+
+    for (const s of [mcFastSeries, mcMidSeries, mcSlowSeries]) {
+        if (!s) continue;
+        for (const level of [20, 50, 80]) {
+            s.createPriceLine({
+                price: level,
+                color: 'rgba(148,163,184,0.25)',
+                lineStyle: LineStyle.Dotted,
+                lineWidth: 1,
+                axisLabelVisible: false,
+                title: '',
+            });
+        }
+    }
+}
+
+function unmountMcSeries() {
+    if (!chart) return;
+    if (mcFastSeries) { chart.removeSeries(mcFastSeries); mcFastSeries = null; }
+    if (mcMidSeries)  { chart.removeSeries(mcMidSeries);  mcMidSeries  = null; }
+    if (mcSlowSeries) { chart.removeSeries(mcSlowSeries); mcSlowSeries = null; }
+}
+
 function makeChart() {
     if (!container.value) return;
     chart = createChart(container.value, {
@@ -141,13 +211,8 @@ function makeChart() {
         autoSize: true,
     });
 
-    spySeries = chart.addSeries(CandlestickSeries, {
-        upColor: '#22c55e',
-        downColor: '#ef4444',
-        borderVisible: false,
-        wickUpColor: '#22c55e',
-        wickDownColor: '#ef4444',
-    });
+    if (props.showSpy) mountSpySeries();
+    if (props.showMc)  mountMcSeries();
 
     chart.subscribeClick((param) => {
         if (!param.time || !param.point) return;
@@ -164,36 +229,7 @@ function makeChart() {
         emit('hover-price', data?.value ?? null);
     });
 
-    // Repos overlay lines whenever the visible time range shifts (zoom / pan / data set).
     chart.timeScale().subscribeVisibleTimeRangeChange(updateOverlayLines);
-
-    const mcSeriesOptions = {
-        lineWidth: 2 as const,
-        priceFormat: { type: 'price' as const, precision: 1, minMove: 0.1 },
-        autoscaleInfoProvider: () => ({
-            priceRange: { minValue: 0, maxValue: 100 },
-        }),
-        lastValueVisible: false,
-        priceLineVisible: false,
-    };
-
-    mcFastSeries = chart.addSeries(LineSeries, mcSeriesOptions, 1);
-    mcMidSeries  = chart.addSeries(LineSeries, mcSeriesOptions, 2);
-    mcSlowSeries = chart.addSeries(LineSeries, mcSeriesOptions, 3);
-
-    for (const s of [mcFastSeries, mcMidSeries, mcSlowSeries]) {
-        if (!s) continue;
-        for (const level of [20, 50, 80]) {
-            s.createPriceLine({
-                price: level,
-                color: 'rgba(148,163,184,0.25)',
-                lineStyle: LineStyle.Dotted,
-                lineWidth: 1,
-                axisLabelVisible: false,
-                title: '',
-            });
-        }
-    }
 }
 
 function applySpyData() {
@@ -412,6 +448,29 @@ watch(() => props.optBars,        applyOptData, { deep: false });
 watch(() => props.entryOptPrice,  applyOptData);
 watch(() => props.mc, applyMc, { deep: false });
 
+watch(() => props.showSpy, (show) => {
+    if (!chart) return;
+    if (show) {
+        mountSpySeries();
+        applySpyData();
+        applyMarkers();
+        applySpyPriceLines();
+    } else {
+        unmountSpySeries();
+    }
+    updateOverlayLines();
+});
+
+watch(() => props.showMc, (show) => {
+    if (!chart) return;
+    if (show) {
+        mountMcSeries();
+        applyMc();
+    } else {
+        unmountMcSeries();
+    }
+});
+
 watch(() => props.timeframe, () => {
     if (!container.value) return;
     resizeObs?.disconnect();
@@ -443,21 +502,23 @@ watch(() => props.timeframe, () => {
 <template>
     <div class="wrapper">
         <div ref="container" class="chart"></div>
-        <div
-            v-if="openLineX !== null"
-            class="vline open"
-            :style="{ left: `${openLineX}px` }"
-        ><span class="vline-label">9:30 OPEN</span></div>
-        <div
-            v-if="closeLineX !== null"
-            class="vline close"
-            :style="{ left: `${closeLineX}px` }"
-        ><span class="vline-label">16:00 CLOSE</span></div>
-        <div
-            v-if="entryLineX !== null"
-            class="vline entry"
-            :style="{ left: `${entryLineX}px` }"
-        ><span class="vline-label">ENTRY</span></div>
+        <template v-if="showSpy">
+            <div
+                v-if="openLineX !== null"
+                class="vline open"
+                :style="{ left: `${openLineX}px` }"
+            ><span class="vline-label">9:30 OPEN</span></div>
+            <div
+                v-if="closeLineX !== null"
+                class="vline close"
+                :style="{ left: `${closeLineX}px` }"
+            ><span class="vline-label">16:00 CLOSE</span></div>
+            <div
+                v-if="entryLineX !== null"
+                class="vline entry"
+                :style="{ left: `${entryLineX}px` }"
+            ><span class="vline-label">ENTRY</span></div>
+        </template>
     </div>
 </template>
 
