@@ -8,7 +8,10 @@ const props = defineProps<{
     expiry: string | null;
     entryOptPrice: number | null;
     entryTsSec: number;
+    /** Full series — used for entry-price lookup and live P&L. */
     optBars: { t: number; c: number }[];
+    /** Replay-clipped series — used for max gain/loss and hover. */
+    visibleOptBars: { t: number; c: number }[];
     hoverPrice: number | null;
     nContracts: number;
     capital: number;
@@ -34,7 +37,10 @@ const shortTicker = computed(() => {
 const stats = computed(() => {
     if (props.entryOptPrice === null || !props.optBars.length) return null;
 
-    const lastClose = props.optBars[props.optBars.length - 1].c;
+    // Live P&L should follow what's currently visible — during replay this
+    // is the latest revealed bar, not the actual session close.
+    const visible = props.visibleOptBars.length ? props.visibleOptBars : props.optBars;
+    const lastClose = visible[visible.length - 1].c;
     const price = props.hoverPrice ?? lastClose;
 
     const cost = props.entryOptPrice * 100;
@@ -57,10 +63,10 @@ const stats = computed(() => {
     const gainDollar = curVal - props.capital;
     const gainPct = (gainDollar / props.capital) * 100;
 
-    // Max gain / max loss over the option's price history at-or-after entry.
-    // Filter rather than slice — optBars timestamps are ms; entryTsSec is s.
+    // Max gain / max loss: only count revealed bars at-or-after entry, so
+    // replay mode does not leak future highs.
     const entryMs = props.entryTsSec * 1000;
-    const postEntry = props.optBars.filter((b) => b.t >= entryMs);
+    const postEntry = visible.filter((b) => b.t >= entryMs);
     let maxGainDollar = 0;
     let maxGainPct = 0;
     let maxLossDollar = 0;

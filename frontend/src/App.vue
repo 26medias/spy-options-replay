@@ -68,6 +68,7 @@ function onSetType(t: ContractType) {
                     :entry-opt-price="explorer.entryOptPrice.value"
                     :entry-ts-sec="explorer.entry.value.tsSec"
                     :opt-bars="explorer.optBars.value"
+                    :visible-opt-bars="explorer.visibleOptBars.value"
                     :hover-price="explorer.hoverPrice.value"
                     :n-contracts="explorer.nContracts.value"
                     :capital="explorer.capital.value"
