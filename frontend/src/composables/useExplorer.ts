@@ -9,6 +9,7 @@ import {
     type McResponse,
 } from './useApi';
 import { buildTicker } from '../lib/ticker';
+import { clipBarsToCursor, clipMcToCursor } from '../lib/replay';
 import type { Settings } from './useSettings';
 
 export interface EntryPoint {
@@ -41,6 +42,25 @@ export function useExplorer(settings: () => Settings) {
     // UI state
     const loading = ref(false);
     const errorMsg = ref<string | null>(null);
+
+    // Replay state (session-only — NOT persisted)
+    const playing  = ref(false);
+    const cursorTs = ref<number | null>(null); // unix ms
+
+    /** Effective cursor: null when replay is off (so visible* are identity). */
+    const effectiveCursor = computed<number | null>(() =>
+        settings().replay.enabled ? cursorTs.value : null,
+    );
+
+    const visibleSpyBars = computed<Bar[]>(() =>
+        clipBarsToCursor(spyBars.value, effectiveCursor.value),
+    );
+    const visibleOptBars = computed<Bar[]>(() =>
+        clipBarsToCursor(optBars.value, effectiveCursor.value),
+    );
+    const visibleMc = computed<McResponse | null>(() =>
+        clipMcToCursor(mc.value, effectiveCursor.value) as McResponse | null,
+    );
 
     // Derived
     const nContracts = computed(() => {
@@ -172,10 +192,12 @@ export function useExplorer(settings: () => Settings) {
 
     return {
         spyBars, entry, mc,
+        visibleSpyBars, visibleOptBars, visibleMc,
         ctype, expiry, strikes, strike, ticker, optBars, entryOptPrice,
         hoverPrice,
         nContracts, capital,
         loading, errorMsg,
+        playing, cursorTs,
         loadSpy, selectEntry, setType, selectStrike, setHoverPrice,
     };
 }
