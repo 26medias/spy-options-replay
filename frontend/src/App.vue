@@ -18,6 +18,18 @@ function setTimeframe(v: Timeframe) {
     explorer.mc.value = null;
     settings.value = { ...settings.value, timeframe: v };
 }
+function setShowSpy(v: boolean) {
+    settings.value = { ...settings.value, showSpy: v };
+}
+function setShowMc(v: boolean) {
+    settings.value = { ...settings.value, showMc: v };
+}
+function setReplayEnabled(v: boolean) {
+    settings.value = {
+        ...settings.value,
+        replay: { ...settings.value.replay, enabled: v },
+    };
+}
 function onSetType(t: ContractType) {
     explorer.setType(t);
     settings.value = { ...settings.value, ctype: t };
@@ -34,6 +46,9 @@ function onSetType(t: ContractType) {
             @clear-error="explorer.errorMsg.value = null"
             @update:date="setDate"
             @update:timeframe="setTimeframe"
+            @update:show-spy="setShowSpy"
+            @update:show-mc="setShowMc"
+            @update:replay-enabled="setReplayEnabled"
         />
 
         <main class="main">

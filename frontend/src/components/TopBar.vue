@@ -12,8 +12,11 @@ const props = defineProps<{
 const emit = defineEmits<{
     load: [];
     'clear-error': [];
-    'update:date': [v: string];
-    'update:timeframe': [v: Timeframe];
+    'update:date':       [v: string];
+    'update:timeframe':  [v: Timeframe];
+    'update:show-spy':   [v: boolean];
+    'update:show-mc':    [v: boolean];
+    'update:replay-enabled': [v: boolean];
 }>();
 
 // Computed at component setup. The cutoff (10pm ET) is rare enough to justify
@@ -78,6 +81,31 @@ function navigate(direction: -1 | 1) {
                 @click="setTimeframe('daily')"
             >Daily</button>
         </div>
+
+        <div class="toggles">
+            <button
+                class="tog"
+                :class="{ on: settings.showSpy }"
+                title="Show/hide SPY pane"
+                @click="emit('update:show-spy', !settings.showSpy)"
+            >SPY</button>
+            <button
+                class="tog"
+                :class="{ on: settings.showMc }"
+                title="Show/hide MarketCycle panes"
+                @click="emit('update:show-mc', !settings.showMc)"
+            >MC</button>
+        </div>
+
+        <button
+            class="tog replay-btn"
+            :class="{ on: settings.replay.enabled }"
+            :disabled="settings.timeframe !== 'minute'"
+            :title="settings.timeframe === 'minute'
+                ? 'Toggle replay mode'
+                : 'Replay is minute-only'"
+            @click="emit('update:replay-enabled', !settings.replay.enabled)"
+        >Replay</button>
 
         <button class="load" :disabled="loading" @click="emit('load')">
             {{ loading ? 'Loading…' : 'Load ▶' }}
@@ -195,4 +223,6 @@ function navigate(direction: -1 | 1) {
     color: var(--text);
 }
 .navbtn:disabled { opacity: 0.35; cursor: default; }
+
+.replay-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 </style>
