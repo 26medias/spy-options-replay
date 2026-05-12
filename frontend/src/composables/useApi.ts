@@ -56,3 +56,12 @@ export function fetchMarketcycle(
 ): Promise<McResponse> {
     return get<McResponse>(`/marketcycle?date=${date}&timeframe=${timeframe}`);
 }
+
+export type OrderflowBar = { t: number; bid: number; ask: number };
+
+export function fetchOrderflow(
+    date: string,
+    timeframe: 'minute' | 'daily',
+): Promise<OrderflowBar[]> {
+    return get<OrderflowBar[]>(`/orderflow?date=${date}&timeframe=${timeframe}`);
+}
