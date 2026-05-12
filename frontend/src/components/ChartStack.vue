@@ -201,7 +201,7 @@ function mountVolumeSeries() {
         lastValueVisible: false,
         priceLineVisible: false,
     }, layout.volume);
-    chart.priceScale('vol').applyOptions({
+    chart.priceScale('vol', layout.volume).applyOptions({
         scaleMargins: { top: 0.7, bottom: 0 },
     });
 }
@@ -299,6 +299,7 @@ function rebuildChart(preserveVisibleRange = true) {
         ? chart?.timeScale().getVisibleLogicalRange() ?? null
         : null;
 
+    resizeObs?.disconnect();
     chart?.remove();
     clearChartRefs();
     makeChart();
@@ -307,6 +308,11 @@ function rebuildChart(preserveVisibleRange = true) {
     if (visibleRange) {
         chart?.timeScale().setVisibleLogicalRange(visibleRange);
         updateOverlayLines();
+    }
+
+    if (container.value) {
+        resizeObs = new ResizeObserver(() => updateOverlayLines());
+        resizeObs.observe(container.value);
     }
 }
 
@@ -588,13 +594,7 @@ watch(() => props.showVolume, () => {
 });
 
 watch(() => props.timeframe, () => {
-    if (!container.value) return;
-    resizeObs?.disconnect();
     rebuildChart(false);
-    if (container.value) {
-        resizeObs = new ResizeObserver(() => updateOverlayLines());
-        resizeObs.observe(container.value);
-    }
 });
 </script>
 
