@@ -9,6 +9,7 @@ import { expiry } from './routes/expiry.js';
 import { strikes } from './routes/strikes.js';
 import { option } from './routes/option.js';
 import { marketcycle } from './routes/marketcycle.js';
+import { orderflow } from './routes/orderflow.js';
 
 export const app = new Hono();
 
@@ -20,6 +21,7 @@ app.route('/expiry', expiry);
 app.route('/strikes', strikes);
 app.route('/option', option);
 app.route('/marketcycle', marketcycle);
+app.route('/orderflow', orderflow);
 
 // Google Cloud Functions HTTP handler — adapts Node req/res to Web Fetch API.
 // Deploy with: gcloud functions deploy findata-api --entry-point handler ...
