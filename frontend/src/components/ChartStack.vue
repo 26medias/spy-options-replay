@@ -19,7 +19,7 @@ import {
     type Time,
 } from 'lightweight-charts';
 import type { Bar, McResponse } from '../composables/useApi';
-import type { EntryPoint } from '../composables/useExplorer';
+import type { EntryPoint, TradeRecord } from '../composables/useExplorer';
 import { etFormat, etTimestamp } from '../lib/time';
 
 // Gradient: green → blue → red, anchored at v=10 (low), v=50 (mid), v=90 (high).
@@ -48,6 +48,7 @@ function gradientColor(v: number): string {
 const props = defineProps<{
     spyBars: Bar[];
     entry: EntryPoint | null;
+    selectedTrade: TradeRecord | null;
     strike: number | null;
     optBars: Bar[];
     entryOptPrice: number | null;
@@ -55,6 +56,7 @@ const props = defineProps<{
     timeframe: 'minute' | 'daily';
     showSpy: boolean;
     showMc:  boolean;
+    canSelectEntry: boolean;
     /** Bumped by useExplorer on a fresh fetch — triggers a one-time refit. */
     dataVersion: number;
 }>();
@@ -70,6 +72,8 @@ const container = ref<HTMLDivElement | null>(null);
 const openLineX  = ref<number | null>(null);
 const closeLineX = ref<number | null>(null);
 const entryLineX = ref<number | null>(null);
+const tradeEntryLineX = ref<number | null>(null);
+const tradeExitLineX  = ref<number | null>(null);
 
 let chart:        IChartApi | null = null;
 let spySeries:    ISeriesApi<'Candlestick'> | null = null;
@@ -78,6 +82,8 @@ let spyMarkers:   ISeriesMarkersPluginApi<Time> | null = null;
 let entryPriceLn: IPriceLine | null = null;  // option pane: entry option price
 let entrySpyLn:   IPriceLine | null = null;  // SPY pane: entry stock price (open)
 let strikeLn:     IPriceLine | null = null;  // SPY pane: selected strike
+let tradeEntryLn: IPriceLine | null = null;  // SPY pane: selected trade entry
+let tradeExitLn:  IPriceLine | null = null;  // SPY pane: selected trade exit
 let resizeObs:    ResizeObserver | null = null;
 
 let mcFastSeries: ISeriesApi<'Line'> | null = null;
@@ -98,6 +104,7 @@ function tradingDay(): string | null {
 function updateOverlayLines() {
     if (!chart) {
         openLineX.value = closeLineX.value = entryLineX.value = null;
+        tradeEntryLineX.value = tradeExitLineX.value = null;
         return;
     }
     const ts = chart.timeScale();
@@ -115,6 +122,12 @@ function updateOverlayLines() {
     // Entry — anchored to the clicked bar's timestamp
     entryLineX.value = props.entry
         ? ts.timeToCoordinate(props.entry.tsSec as UTCTimestamp)
+        : null;
+    tradeEntryLineX.value = props.selectedTrade
+        ? ts.timeToCoordinate(props.selectedTrade.entryTsSec as UTCTimestamp)
+        : null;
+    tradeExitLineX.value = props.selectedTrade?.exitTsSec
+        ? ts.timeToCoordinate(props.selectedTrade.exitTsSec as UTCTimestamp)
         : null;
 }
 
@@ -142,6 +155,14 @@ function unmountSpySeries() {
     if (strikeLn && spySeries) {
         spySeries.removePriceLine(strikeLn);
         strikeLn = null;
+    }
+    if (tradeEntryLn && spySeries) {
+        spySeries.removePriceLine(tradeEntryLn);
+        tradeEntryLn = null;
+    }
+    if (tradeExitLn && spySeries) {
+        spySeries.removePriceLine(tradeExitLn);
+        tradeExitLn = null;
     }
     if (spySeries) {
         chart.removeSeries(spySeries);
@@ -217,6 +238,7 @@ function makeChart() {
     if (props.showMc)  mountMcSeries();
 
     chart.subscribeClick((param) => {
+        if (!props.canSelectEntry) return;
         if (!param.time || !param.point) return;
         const idx = timeToBarIdx(param.time);
         if (idx >= 0) emit('select-entry', idx);
@@ -265,6 +287,24 @@ function applyMarkers() {
             shape:    'circle',
         });
     }
+    if (props.selectedTrade) {
+        markers.push({
+            time:     props.selectedTrade.entryTsSec as UTCTimestamp,
+            position: 'belowBar',
+            color:    '#22c55e',
+            shape:    'arrowUp',
+            text:     'IN',
+        });
+        if (props.selectedTrade.exitTsSec !== null) {
+            markers.push({
+                time:     props.selectedTrade.exitTsSec as UTCTimestamp,
+                position: 'aboveBar',
+                color:    '#ef4444',
+                shape:    'arrowDown',
+                text:     'OUT',
+            });
+        }
+    }
 
     if (spyMarkers) {
         spyMarkers.setMarkers(markers);
@@ -305,6 +345,37 @@ function applySpyPriceLines() {
             lineWidth: 1,
             axisLabelVisible: true,
             title: 'strike',
+        });
+    }
+}
+
+function applyTradePriceLines() {
+    if (tradeEntryLn && spySeries) {
+        spySeries.removePriceLine(tradeEntryLn);
+        tradeEntryLn = null;
+    }
+    if (tradeExitLn && spySeries) {
+        spySeries.removePriceLine(tradeExitLn);
+        tradeExitLn = null;
+    }
+    if (!spySeries || !props.selectedTrade) return;
+
+    tradeEntryLn = spySeries.createPriceLine({
+        price: props.selectedTrade.entrySpy,
+        color: '#22c55e',
+        lineStyle: LineStyle.Dashed,
+        lineWidth: 1,
+        axisLabelVisible: true,
+        title: 'trade in',
+    });
+    if (props.selectedTrade.exitSpy !== null) {
+        tradeExitLn = spySeries.createPriceLine({
+            price: props.selectedTrade.exitSpy,
+            color: '#ef4444',
+            lineStyle: LineStyle.Dashed,
+            lineWidth: 1,
+            axisLabelVisible: true,
+            title: 'trade out',
         });
     }
 }
@@ -424,6 +495,7 @@ onMounted(() => {
     applySpyData();
     applyMarkers();
     applySpyPriceLines();
+    applyTradePriceLines();
     if (props.optBars.length) applyOptData();
     applyMc();
     updateOverlayLines();
@@ -444,13 +516,18 @@ onBeforeUnmount(() => {
     entryPriceLn = null;
     entrySpyLn = null;
     strikeLn = null;
+    tradeEntryLn = null;
+    tradeExitLn = null;
     mcFastSeries = null;
     mcMidSeries = null;
     mcSlowSeries = null;
+    tradeEntryLineX.value = null;
+    tradeExitLineX.value = null;
 });
 
-watch(() => props.spyBars,        () => { applySpyData(); applyMarkers(); applySpyPriceLines(); applyMc(); updateOverlayLines(); }, { deep: false });
+watch(() => props.spyBars,        () => { applySpyData(); applyMarkers(); applySpyPriceLines(); applyTradePriceLines(); applyMc(); updateOverlayLines(); }, { deep: false });
 watch(() => props.entry,          () => { applyMarkers(); applySpyPriceLines(); updateOverlayLines(); }, { deep: true });
+watch(() => props.selectedTrade,  () => { applyMarkers(); applyTradePriceLines(); updateOverlayLines(); }, { deep: true });
 watch(() => props.strike,         applySpyPriceLines);
 watch(() => props.optBars,        applyOptData, { deep: false });
 watch(() => props.entryOptPrice,  applyOptData);
@@ -463,6 +540,7 @@ watch(() => props.showSpy, (show) => {
         applySpyData();
         applyMarkers();
         applySpyPriceLines();
+        applyTradePriceLines();
     } else {
         unmountSpySeries();
     }
@@ -491,6 +569,8 @@ watch(() => props.timeframe, () => {
     entryPriceLn = null;
     entrySpyLn   = null;
     strikeLn     = null;
+    tradeEntryLn = null;
+    tradeExitLn  = null;
     mcFastSeries = null;
     mcMidSeries  = null;
     mcSlowSeries = null;
@@ -498,6 +578,7 @@ watch(() => props.timeframe, () => {
     applySpyData();
     applyMarkers();
     applySpyPriceLines();
+    applyTradePriceLines();
     if (props.optBars.length) applyOptData();
     applyMc();
     updateOverlayLines();
@@ -511,23 +592,31 @@ watch(() => props.timeframe, () => {
 <template>
     <div class="wrapper">
         <div ref="container" class="chart"></div>
-        <template v-if="showSpy">
-            <div
-                v-if="openLineX !== null"
-                class="vline open"
-                :style="{ left: `${openLineX}px` }"
-            ><span class="vline-label">9:30 OPEN</span></div>
-            <div
-                v-if="closeLineX !== null"
-                class="vline close"
-                :style="{ left: `${closeLineX}px` }"
-            ><span class="vline-label">16:00 CLOSE</span></div>
-            <div
-                v-if="entryLineX !== null"
-                class="vline entry"
-                :style="{ left: `${entryLineX}px` }"
-            ><span class="vline-label">ENTRY</span></div>
-        </template>
+        <div
+            v-if="openLineX !== null"
+            class="vline open"
+            :style="{ left: `${openLineX}px` }"
+        ><span class="vline-label">9:30 OPEN</span></div>
+        <div
+            v-if="closeLineX !== null"
+            class="vline close"
+            :style="{ left: `${closeLineX}px` }"
+        ><span class="vline-label">16:00 CLOSE</span></div>
+        <div
+            v-if="entryLineX !== null"
+            class="vline entry"
+            :style="{ left: `${entryLineX}px` }"
+        ><span class="vline-label">ENTRY</span></div>
+        <div
+            v-if="tradeEntryLineX !== null"
+            class="vline trade-in"
+            :style="{ left: `${tradeEntryLineX}px` }"
+        ><span class="vline-label">TRADE IN</span></div>
+        <div
+            v-if="tradeExitLineX !== null"
+            class="vline trade-out"
+            :style="{ left: `${tradeExitLineX}px` }"
+        ><span class="vline-label">TRADE OUT</span></div>
     </div>
 </template>
 
@@ -558,6 +647,8 @@ watch(() => props.timeframe, () => {
 .vline.open  { background: rgba(34,197,94,0.6); }
 .vline.close { background: rgba(239,68,68,0.6); }
 .vline.entry { background: rgba(251,191,36,0.85); }
+.vline.trade-in { background: rgba(34,197,94,0.9); }
+.vline.trade-out { background: rgba(239,68,68,0.9); }
 
 .vline-label {
     position: absolute;
@@ -575,4 +666,6 @@ watch(() => props.timeframe, () => {
 .vline.open  .vline-label { color: var(--green); }
 .vline.close .vline-label { color: var(--red); }
 .vline.entry .vline-label { color: var(--amber); }
+.vline.trade-in .vline-label { color: var(--green); }
+.vline.trade-out .vline-label { color: var(--red); }
 </style>

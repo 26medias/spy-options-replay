@@ -13,7 +13,6 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-    load: [];
     'clear-error': [];
     'update:date':           [v: string];
     'update:timeframe':      [v: Timeframe];
@@ -44,7 +43,6 @@ function navigate(direction: -1 | 1) {
         : nextTradingDay(props.settings.date);
     if (direction === 1 && target > maxDate.value) return;
     emit('update:date', target);
-    emit('load');
 }
 </script>
 
@@ -143,14 +141,10 @@ function navigate(direction: -1 | 1) {
             >↺</button>
         </div>
 
-        <button class="load" :disabled="loading" @click="emit('load')">
-            {{ loading ? 'Loading…' : 'Load ▶' }}
-        </button>
-
-        <div v-if="errorMsg" class="err" @click="emit('clear-error')">
+        <div v-if="loading" class="hint">Loading…</div>
+        <div v-else-if="errorMsg" class="err" @click="emit('clear-error')">
             ⚠ <span>{{ errorMsg }}</span>
         </div>
-        <div v-else class="hint">click Load to fetch SPY data</div>
     </header>
 </template>
 
@@ -206,19 +200,6 @@ function navigate(direction: -1 | 1) {
 }
 .tog.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .tog:hover:not(.on) { border-color: var(--accent); color: var(--text); }
-
-.load {
-    background: var(--accent);
-    border: none;
-    border-radius: var(--r);
-    color: #fff;
-    font-size: 12px;
-    font-weight: 600;
-    padding: 6px 16px;
-    cursor: pointer;
-}
-.load:disabled { opacity: 0.4; cursor: default; }
-.load:hover:not(:disabled) { opacity: 0.85; }
 
 .err {
     margin-left: auto;

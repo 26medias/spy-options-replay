@@ -4,8 +4,10 @@ import TopBar from './components/TopBar.vue';
 import ChartStack from './components/ChartStack.vue';
 import EntryPanel from './components/EntryPanel.vue';
 import StatsPanel from './components/StatsPanel.vue';
+import TradesTable from './components/TradesTable.vue';
 import { useSettings, type Timeframe, type ContractType } from './composables/useSettings';
 import { useExplorer } from './composables/useExplorer';
+import { maxAvailableDate } from './lib/time';
 
 const settings = useSettings();
 const explorer = useExplorer(() => settings.value);
@@ -27,17 +29,29 @@ function onKeyDown(e: KeyboardEvent) {
         return;
     }
     if (e.key === 'Escape') {
+        if (explorer.activeTradeId.value !== null) return;
         if (!explorer.entry.value) return;
         e.preventDefault();
         explorer.clearEntry();
     }
 }
 
-onMounted(() => window.addEventListener('keydown', onKeyDown));
+onMounted(() => {
+    window.addEventListener('keydown', onKeyDown);
+    // Clamp a stale persisted date (e.g., today before Polygon publishes)
+    // so the first auto-load lands on a date that has data.
+    const max = maxAvailableDate();
+    if (settings.value.date > max) {
+        settings.value = { ...settings.value, date: max };
+    }
+    void explorer.loadSpy();
+});
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
 
 function setDate(v: string) {
+    if (!v) return;
     settings.value = { ...settings.value, date: v };
+    void explorer.loadSpy();
 }
 function setTimeframe(v: Timeframe) {
     explorer.spyBars.value = [];
@@ -51,6 +65,7 @@ function setTimeframe(v: Timeframe) {
             ? { ...settings.value.replay, enabled: false }
             : settings.value.replay,
     };
+    void explorer.loadSpy();
 }
 function setShowSpy(v: boolean) {
     settings.value = { ...settings.value, showSpy: v };
@@ -77,6 +92,10 @@ function onSetType(t: ContractType) {
     explorer.setType(t);
     settings.value = { ...settings.value, ctype: t };
 }
+function onBeginReplayTrade(t: ContractType) {
+    explorer.beginReplayTrade(t);
+    settings.value = { ...settings.value, ctype: t };
+}
 </script>
 
 <template>
@@ -88,7 +107,6 @@ function onSetType(t: ContractType) {
             :playing="explorer.playing.value"
             :at-replay-end="explorer.atReplayEnd.value"
             :can-play="explorer.spyBars.value.length > 0"
-            @load="explorer.loadSpy"
             @clear-error="explorer.errorMsg.value = null"
             @update:date="setDate"
             @update:timeframe="setTimeframe"
@@ -104,6 +122,7 @@ function onSetType(t: ContractType) {
             <ChartStack
                 :spy-bars="explorer.visibleSpyBars.value"
                 :entry="explorer.entry.value"
+                :selected-trade="explorer.selectedTrade.value"
                 :strike="explorer.strike.value"
                 :opt-bars="explorer.visibleOptBars.value"
                 :entry-opt-price="explorer.entryOptPrice.value"
@@ -111,23 +130,35 @@ function onSetType(t: ContractType) {
                 :timeframe="settings.timeframe"
                 :show-spy="settings.showSpy"
                 :show-mc="settings.showMc"
+                :can-select-entry="!settings.replay.enabled"
                 :data-version="explorer.dataVersion.value"
                 @select-entry="explorer.selectEntry"
                 @hover-price="explorer.setHoverPrice"
             />
             <aside class="sidebar">
                 <EntryPanel
-                    v-if="explorer.entry.value"
+                    v-if="settings.replay.enabled || explorer.entry.value"
                     :entry="explorer.entry.value"
                     :ctype="explorer.ctype.value"
                     :strikes="explorer.strikes.value"
                     :strike="explorer.strike.value"
+                    :entry-opt-price="explorer.entryOptPrice.value"
                     :timeframe="settings.timeframe"
+                    :replay-mode="settings.replay.enabled"
+                    :position-open="explorer.activeTradeId.value !== null"
+                    :current-ts-sec="explorer.currentReplayBar.value ? Math.floor(explorer.currentReplayBar.value.t / 1000) : null"
+                    :current-spy-price="explorer.currentReplayBar.value?.c ?? null"
+                    @begin-trade="onBeginReplayTrade"
                     @set-type="onSetType"
                     @select-strike="explorer.selectStrike"
+                    @confirm-trade="explorer.confirmReplayTrade"
                 />
                 <StatsPanel
-                    v-if="explorer.entryOptPrice.value !== null && explorer.entry.value"
+                    v-if="
+                        explorer.entryOptPrice.value !== null &&
+                        explorer.entry.value &&
+                        (!settings.replay.enabled || explorer.activeTradeId.value !== null)
+                    "
                     :ticker="explorer.ticker.value"
                     :expiry="explorer.expiry.value"
                     :entry-opt-price="explorer.entryOptPrice.value"
@@ -138,8 +169,17 @@ function onSetType(t: ContractType) {
                     :n-contracts="explorer.nContracts.value"
                     :capital="explorer.capital.value"
                     :timeframe="settings.timeframe"
+                    :closable="settings.replay.enabled && explorer.activeTradeId.value !== null"
+                    @close="explorer.closeReplayTrade"
                 />
-                <div v-if="!explorer.entry.value" class="placeholder">
+                <TradesTable
+                    v-if="settings.replay.enabled || explorer.trades.value.length"
+                    :trades="explorer.trades.value"
+                    :selected-id="explorer.selectedTradeId.value"
+                    @clear="explorer.clearTrades"
+                    @select="explorer.selectTrade"
+                />
+                <div v-if="!settings.replay.enabled && !explorer.entry.value" class="placeholder">
                     click a candle to set entry
                 </div>
             </aside>
@@ -150,7 +190,7 @@ function onSetType(t: ContractType) {
 <style scoped>
 .app { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
 .main { flex: 1; display: flex; min-height: 0; padding: 12px; gap: 10px; }
-.sidebar { width: 280px; flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; }
+.sidebar { width: 340px; flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; }
 .placeholder {
     flex: 1; background: var(--surface);
     border: 1px dashed var(--border); border-radius: var(--r);

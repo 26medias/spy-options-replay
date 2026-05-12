@@ -16,11 +16,33 @@ import type { Settings } from './useSettings';
 export interface EntryPoint {
     /** Bar index in spyBars */ idx: number;
     /** Unix seconds */         tsSec: number;
-    /** SPY open at the bar (entry price) */ spy: number;
+    /** SPY price used for strike discovery at entry */ spy: number;
+}
+
+export interface TradeRecord {
+    id: string;
+    status: 'open' | 'closed';
+    date: string;
+    type: 'call' | 'put';
+    strike: number;
+    ticker: string;
+    expiry: string;
+    entryTsSec: number;
+    entrySpy: number;
+    entryOptPrice: number;
+    nContracts: number;
+    capital: number;
+    exitTsSec: number | null;
+    exitSpy: number | null;
+    exitOptPrice: number | null;
+    pnl: number | null;
+    pnlPct: number | null;
 }
 
 let strikesSeq = 0;
 let optionSeq = 0;
+let spySeq = 0;
+let tradeSeq = 0;
 
 export function useExplorer(settings: () => Settings) {
     // SPY chart state
@@ -39,6 +61,12 @@ export function useExplorer(settings: () => Settings) {
 
     // Hover-driven state for live P&L
     const hoverPrice = ref<number | null>(null);
+
+    // Replay trading session state. Trade history is intentionally not reset
+    // by date changes so the table remains a session log.
+    const trades = ref<TradeRecord[]>([]);
+    const activeTradeId = ref<string | null>(null);
+    const selectedTradeId = ref<string | null>(null);
 
     // UI state
     const loading = ref(false);
@@ -68,6 +96,14 @@ export function useExplorer(settings: () => Settings) {
     );
     const visibleMc = computed<McResponse | null>(() =>
         clipMcToCursor(mc.value, effectiveCursor.value) as McResponse | null,
+    );
+    const currentReplayBar = computed<Bar | null>(() => {
+        if (!settings().replay.enabled) return null;
+        const bars = visibleSpyBars.value;
+        return bars.length ? bars[bars.length - 1] : null;
+    });
+    const selectedTrade = computed<TradeRecord | null>(() =>
+        trades.value.find((trade) => trade.id === selectedTradeId.value) ?? null,
     );
 
     /**
@@ -131,9 +167,15 @@ export function useExplorer(settings: () => Settings) {
             if (en) {
                 cursorTs.value = preMarketSentinel(spyBars.value);
                 playing.value  = false;
+                activeTradeId.value = null;
+                entry.value = null;
+                resetEntryDownstream();
             } else {
                 cursorTs.value = null;
                 playing.value  = false;
+                activeTradeId.value = null;
+                entry.value = null;
+                resetEntryDownstream();
                 clearTimer();
             }
         },
@@ -183,33 +225,48 @@ export function useExplorer(settings: () => Settings) {
         hoverPrice.value = null;
     }
 
+    function defaultReplayStrike(type: 'call' | 'put', near: number, ks: number[]) {
+        if (type === 'call') {
+            const above = ks.filter((k) => k > near).sort((a, b) => a - b);
+            return above[0] ?? [...ks].sort((a, b) => b - a)[0] ?? null;
+        }
+        const below = ks.filter((k) => k < near).sort((a, b) => b - a);
+        return below[0] ?? [...ks].sort((a, b) => a - b)[0] ?? null;
+    }
+
     async function loadSpy() {
+        const seq = ++spySeq;
         errorMsg.value = null;
         loading.value = true;
         entry.value = null;
+        activeTradeId.value = null;
         mc.value = null;
         resetEntryDownstream();
         try {
             const s = settings();
-            spyBars.value = await fetchSpy(s.date, s.timeframe);
+            const bars = await fetchSpy(s.date, s.timeframe);
+            if (seq !== spySeq) return;          // stale; abandon
+            spyBars.value = bars;
             dataVersion.value++;
-            if (!spyBars.value.length) errorMsg.value = 'No SPY data for this date.';
+            if (!bars.length) errorMsg.value = 'No SPY data for this date.';
             // MC is auxiliary: fire-and-handle independently. Failure
             // does not surface in errorMsg or affect spyBars rendering.
             void fetchMarketcycle(s.date, s.timeframe)
-                .then((data) => { mc.value = data; })
+                .then((data) => { if (seq === spySeq) mc.value = data; })
                 .catch((e) => {
                     console.warn('[useExplorer] marketcycle fetch failed:', e);
-                    mc.value = null;
+                    if (seq === spySeq) mc.value = null;
                 });
         } catch (e) {
+            if (seq !== spySeq) return;          // don't surface stale errors
             errorMsg.value = e instanceof Error ? e.message : 'Unknown error';
         } finally {
-            loading.value = false;
+            if (seq === spySeq) loading.value = false;
         }
     }
 
     function selectEntry(barIdx: number) {
+        if (settings().replay.enabled) return;
         const bar = spyBars.value[barIdx];
         if (!bar) return;
         entry.value = {
@@ -219,6 +276,25 @@ export function useExplorer(settings: () => Settings) {
         };
         resetEntryDownstream();
         // ctype carries over from settings; trigger strike load
+        void loadStrikes();
+    }
+
+    function beginReplayTrade(t: 'call' | 'put') {
+        if (!settings().replay.enabled || activeTradeId.value !== null) return;
+        const bar = currentReplayBar.value;
+        if (!bar) return;
+        const idx = spyBars.value.findIndex((b) => b.t === bar.t);
+        if (idx < 0) return;
+
+        playing.value = false;
+        ctype.value = t;
+        activeTradeId.value = null;
+        entry.value = {
+            idx,
+            tsSec: Math.floor(bar.t / 1000),
+            spy: bar.c,
+        };
+        resetEntryDownstream();
         void loadStrikes();
     }
 
@@ -246,6 +322,10 @@ export function useExplorer(settings: () => Settings) {
             const ks = await fetchStrikes(s.date, exp, entry.value.spy, ctype.value);
             if (seq !== strikesSeq) return;          // stale; abandon
             strikes.value = ks;
+            if (s.replay.enabled && entry.value && ks.length) {
+                const k = defaultReplayStrike(ctype.value, entry.value.spy, ks);
+                if (k !== null) void selectStrike(k);
+            }
         } catch (e) {
             if (seq !== strikesSeq) return;          // don't surface stale errors either
             errorMsg.value = e instanceof Error ? e.message : 'Unknown error';
@@ -284,12 +364,88 @@ export function useExplorer(settings: () => Settings) {
         }
     }
 
+    function confirmReplayTrade() {
+        if (!settings().replay.enabled) return;
+        if (
+            !entry.value ||
+            !ticker.value ||
+            !expiry.value ||
+            strike.value === null ||
+            entryOptPrice.value === null ||
+            nContracts.value === 0
+        ) return;
+
+        const id = `${Date.now()}-${tradeSeq++}`;
+        trades.value = [
+            {
+                id,
+                status: 'open',
+                date: settings().date,
+                type: ctype.value,
+                strike: strike.value,
+                ticker: ticker.value,
+                expiry: expiry.value,
+                entryTsSec: entry.value.tsSec,
+                entrySpy: entry.value.spy,
+                entryOptPrice: entryOptPrice.value,
+                nContracts: nContracts.value,
+                capital: capital.value,
+                exitTsSec: null,
+                exitSpy: null,
+                exitOptPrice: null,
+                pnl: null,
+                pnlPct: null,
+            },
+            ...trades.value,
+        ];
+        activeTradeId.value = id;
+        selectedTradeId.value = id;
+        if (!atReplayEnd.value) playing.value = true;
+    }
+
+    function closeReplayTrade() {
+        if (!activeTradeId.value || entryOptPrice.value === null) return;
+        const visible = visibleOptBars.value.length ? visibleOptBars.value : optBars.value;
+        const exitBar = visible[visible.length - 1];
+        if (!exitBar) return;
+
+        const exitOptPrice = exitBar.c;
+        const exitSpy = currentReplayBar.value?.c ?? null;
+        trades.value = trades.value.map((trade) => {
+            if (trade.id !== activeTradeId.value) return trade;
+            const pnl = (exitOptPrice - trade.entryOptPrice) * 100 * trade.nContracts;
+            return {
+                ...trade,
+                status: 'closed',
+                exitTsSec: Math.floor(exitBar.t / 1000),
+                exitSpy,
+                exitOptPrice,
+                pnl,
+                pnlPct: (pnl / trade.capital) * 100,
+            };
+        });
+        activeTradeId.value = null;
+        clearEntry();
+    }
+
+    function clearTrades() {
+        trades.value = [];
+        activeTradeId.value = null;
+        selectedTradeId.value = null;
+        clearEntry();
+    }
+
+    function selectTrade(id: string) {
+        selectedTradeId.value = id;
+    }
+
     function setHoverPrice(p: number | null) {
         hoverPrice.value = p;
     }
 
     /** Drop the entry pin and all option-contract state. */
     function clearEntry() {
+        if (activeTradeId.value !== null) return;
         entry.value = null;
         resetEntryDownstream();
     }
@@ -297,13 +453,16 @@ export function useExplorer(settings: () => Settings) {
     return {
         spyBars, entry, mc,
         visibleSpyBars, visibleOptBars, visibleMc,
+        currentReplayBar, selectedTrade,
         ctype, expiry, strikes, strike, ticker, optBars, entryOptPrice,
+        trades, activeTradeId, selectedTradeId,
         hoverPrice,
         nContracts, capital,
         loading, errorMsg,
         dataVersion,
         playing, cursorTs, atReplayEnd,
-        loadSpy, selectEntry, setType, selectStrike, setHoverPrice,
+        loadSpy, selectEntry, beginReplayTrade, setType, selectStrike,
+        confirmReplayTrade, closeReplayTrade, clearTrades, selectTrade, setHoverPrice,
         restart, clearEntry,
     };
 }

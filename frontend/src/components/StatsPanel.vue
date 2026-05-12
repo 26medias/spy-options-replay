@@ -16,6 +16,11 @@ const props = defineProps<{
     nContracts: number;
     capital: number;
     timeframe: 'minute' | 'daily';
+    closable: boolean;
+}>();
+
+const emit = defineEmits<{
+    close: [];
 }>();
 
 const fmtMoney = (n: number): string =>
@@ -101,7 +106,14 @@ const stats = computed(() => {
 
 <template>
     <div v-if="stats" class="panel">
-        <div class="title">Position · $1,000</div>
+        <div class="head">
+            <div class="title">Position · $1,000</div>
+            <button
+                v-if="closable"
+                class="close-btn"
+                @click="emit('close')"
+            >CLOSE</button>
+        </div>
 
         <div class="row"><span class="k">Contract</span><span class="v">{{ shortTicker }}</span></div>
         <div class="row"><span class="k">Entry price</span><span class="v">${{ entryOptPrice!.toFixed(2) }}/sh</span></div>
@@ -165,6 +177,25 @@ const stats = computed(() => {
     color: var(--accent);
     margin-bottom: 12px;
 }
+.head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.head .title { margin-bottom: 12px; }
+.close-btn {
+    align-self: flex-start;
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.45);
+    border-radius: 4px;
+    color: var(--red);
+    font-size: 10px;
+    font-weight: 800;
+    padding: 4px 8px;
+    cursor: pointer;
+}
+.close-btn:hover { background: rgba(239, 68, 68, 0.2); }
 
 .row {
     display: flex;
