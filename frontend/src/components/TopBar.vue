@@ -17,6 +17,7 @@ const emit = defineEmits<{
     'update:date':           [v: string];
     'update:timeframe':      [v: Timeframe];
     'update:show-spy':       [v: boolean];
+    'update:show-volume':    [v: boolean];
     'update:show-mc':        [v: boolean];
     'update:replay-enabled': [v: boolean];
     'update:replay-speed':   [v: number];
@@ -93,6 +94,12 @@ function navigate(direction: -1 | 1) {
                 title="Show/hide SPY pane"
                 @click="emit('update:show-spy', !settings.showSpy)"
             >SPY</button>
+            <button
+                class="tog"
+                :class="{ on: settings.showVolume }"
+                title="Show/hide volume pane"
+                @click="emit('update:show-volume', !settings.showVolume)"
+            >VOL</button>
             <button
                 class="tog"
                 :class="{ on: settings.showMc }"
