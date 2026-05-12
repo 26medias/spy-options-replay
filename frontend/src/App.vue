@@ -70,6 +70,9 @@ function setTimeframe(v: Timeframe) {
 function setShowSpy(v: boolean) {
     settings.value = { ...settings.value, showSpy: v };
 }
+function setShowVolume(v: boolean) {
+    settings.value = { ...settings.value, showVolume: v };
+}
 function setShowMc(v: boolean) {
     settings.value = { ...settings.value, showMc: v };
 }
@@ -111,6 +114,7 @@ function onBeginReplayTrade(t: ContractType) {
             @update:date="setDate"
             @update:timeframe="setTimeframe"
             @update:show-spy="setShowSpy"
+            @update:show-volume="setShowVolume"
             @update:show-mc="setShowMc"
             @update:replay-enabled="setReplayEnabled"
             @update:replay-speed="setReplaySpeed"
@@ -129,6 +133,7 @@ function onBeginReplayTrade(t: ContractType) {
                 :mc="explorer.visibleMc.value"
                 :timeframe="settings.timeframe"
                 :show-spy="settings.showSpy"
+                :show-volume="settings.showVolume"
                 :show-mc="settings.showMc"
                 :can-select-entry="!settings.replay.enabled"
                 :data-version="explorer.dataVersion.value"
