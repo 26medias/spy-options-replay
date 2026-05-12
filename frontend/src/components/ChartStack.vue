@@ -201,6 +201,9 @@ function mountVolumeSeries() {
         lastValueVisible: false,
         priceLineVisible: false,
     }, layout.volume);
+    chart.priceScale('vol').applyOptions({
+        scaleMargins: { top: 0.7, bottom: 0 },
+    });
 }
 
 function applyVolumeData() {
@@ -241,8 +244,8 @@ function makeChart() {
     });
 
     if (props.showSpy)    mountSpySeries();
-    if (props.showMc)     mountMcSeries();
     if (props.showVolume) mountVolumeSeries();
+    if (props.showMc)     mountMcSeries();
 
     chart.subscribeClick((param) => {
         if (!props.canSelectEntry) return;
