@@ -5,6 +5,7 @@ import {
     CandlestickSeries,
     AreaSeries,
     LineSeries,
+    HistogramSeries,
     createSeriesMarkers,
     LineStyle,
     type IChartApi,
@@ -12,14 +13,17 @@ import {
     type CandlestickData,
     type AreaData,
     type LineData,
+    type HistogramData,
     type IPriceLine,
     type ISeriesMarkersPluginApi,
     type SeriesMarker,
     type UTCTimestamp,
     type Time,
+    type LogicalRange,
 } from 'lightweight-charts';
 import type { Bar, McResponse } from '../composables/useApi';
 import type { EntryPoint, TradeRecord } from '../composables/useExplorer';
+import { chartPaneLayout } from '../lib/chartPanes';
 import { etFormat, etTimestamp } from '../lib/time';
 
 // Gradient: green → blue → red, anchored at v=10 (low), v=50 (mid), v=90 (high).
@@ -54,8 +58,9 @@ const props = defineProps<{
     entryOptPrice: number | null;
     mc: McResponse | null;
     timeframe: 'minute' | 'daily';
-    showSpy: boolean;
-    showMc:  boolean;
+    showSpy:    boolean;
+    showVolume: boolean;
+    showMc:     boolean;
     canSelectEntry: boolean;
     /** Bumped by useExplorer on a fresh fetch — triggers a one-time refit. */
     dataVersion: number;
@@ -89,6 +94,7 @@ let resizeObs:    ResizeObserver | null = null;
 let mcFastSeries: ISeriesApi<'Line'> | null = null;
 let mcMidSeries:  ISeriesApi<'Line'> | null = null;
 let mcSlowSeries: ISeriesApi<'Line'> | null = null;
+let volSeries:    ISeriesApi<'Histogram'> | null = null;
 
 function timeToBarIdx(t: Time): number {
     const tsSec = typeof t === 'number' ? t : 0;
@@ -99,6 +105,15 @@ function timeToBarIdx(t: Time): number {
 function tradingDay(): string | null {
     if (!props.spyBars.length) return null;
     return etFormat(Math.floor(props.spyBars[0].t / 1000), 'daily');
+}
+
+function currentPaneLayout() {
+    return chartPaneLayout({
+        showSpy:    props.showSpy,
+        showVolume: props.showVolume,
+        showMc:     props.showMc,
+        showOption: props.optBars.length > 0,
+    });
 }
 
 function updateOverlayLines() {
@@ -133,45 +148,21 @@ function updateOverlayLines() {
 
 function mountSpySeries() {
     if (!chart || spySeries) return;
+    const paneIndex = currentPaneLayout().spy;
+    if (paneIndex === null) return;
     spySeries = chart.addSeries(CandlestickSeries, {
         upColor: '#22c55e',
         downColor: '#ef4444',
         borderVisible: false,
         wickUpColor: '#22c55e',
         wickDownColor: '#ef4444',
-    });
-}
-
-function unmountSpySeries() {
-    if (!chart) return;
-    if (spyMarkers) {
-        spyMarkers.setMarkers([]);
-        spyMarkers = null;
-    }
-    if (entrySpyLn && spySeries) {
-        spySeries.removePriceLine(entrySpyLn);
-        entrySpyLn = null;
-    }
-    if (strikeLn && spySeries) {
-        spySeries.removePriceLine(strikeLn);
-        strikeLn = null;
-    }
-    if (tradeEntryLn && spySeries) {
-        spySeries.removePriceLine(tradeEntryLn);
-        tradeEntryLn = null;
-    }
-    if (tradeExitLn && spySeries) {
-        spySeries.removePriceLine(tradeExitLn);
-        tradeExitLn = null;
-    }
-    if (spySeries) {
-        chart.removeSeries(spySeries);
-        spySeries = null;
-    }
+    }, paneIndex);
 }
 
 function mountMcSeries() {
     if (!chart || mcFastSeries) return;
+    const layout = currentPaneLayout();
+    if (layout.mcFast === null || layout.mcMid === null || layout.mcSlow === null) return;
     const mcSeriesOptions = {
         lineWidth: 2 as const,
         priceFormat: { type: 'price' as const, precision: 1, minMove: 0.1 },
@@ -181,9 +172,9 @@ function mountMcSeries() {
         lastValueVisible: false,
         priceLineVisible: false,
     };
-    mcFastSeries = chart.addSeries(LineSeries, mcSeriesOptions, 1);
-    mcMidSeries  = chart.addSeries(LineSeries, mcSeriesOptions, 2);
-    mcSlowSeries = chart.addSeries(LineSeries, mcSeriesOptions, 3);
+    mcFastSeries = chart.addSeries(LineSeries, mcSeriesOptions, layout.mcFast);
+    mcMidSeries  = chart.addSeries(LineSeries, mcSeriesOptions, layout.mcMid);
+    mcSlowSeries = chart.addSeries(LineSeries, mcSeriesOptions, layout.mcSlow);
 
     for (const s of [mcFastSeries, mcMidSeries, mcSlowSeries]) {
         if (!s) continue;
@@ -200,11 +191,26 @@ function mountMcSeries() {
     }
 }
 
-function unmountMcSeries() {
-    if (!chart) return;
-    if (mcFastSeries) { chart.removeSeries(mcFastSeries); mcFastSeries = null; }
-    if (mcMidSeries)  { chart.removeSeries(mcMidSeries);  mcMidSeries  = null; }
-    if (mcSlowSeries) { chart.removeSeries(mcSlowSeries); mcSlowSeries = null; }
+function mountVolumeSeries() {
+    if (!chart || volSeries) return;
+    const layout = currentPaneLayout();
+    if (layout.volume === null) return;
+    volSeries = chart.addSeries(HistogramSeries, {
+        priceFormat:      { type: 'volume' },
+        priceScaleId:     'vol',
+        lastValueVisible: false,
+        priceLineVisible: false,
+    }, layout.volume);
+}
+
+function applyVolumeData() {
+    if (!volSeries) return;
+    const data: HistogramData[] = props.spyBars.map((b) => ({
+        time:  Math.floor(b.t / 1000) as UTCTimestamp,
+        value: b.v,
+        color: b.c >= b.o ? 'rgba(34,197,94,0.5)' : 'rgba(239,68,68,0.5)',
+    }));
+    volSeries.setData(data);
 }
 
 function makeChart() {
@@ -234,8 +240,9 @@ function makeChart() {
         autoSize: true,
     });
 
-    if (props.showSpy) mountSpySeries();
-    if (props.showMc)  mountMcSeries();
+    if (props.showSpy)    mountSpySeries();
+    if (props.showMc)     mountMcSeries();
+    if (props.showVolume) mountVolumeSeries();
 
     chart.subscribeClick((param) => {
         if (!props.canSelectEntry) return;
@@ -254,6 +261,50 @@ function makeChart() {
     });
 
     chart.timeScale().subscribeVisibleTimeRangeChange(updateOverlayLines);
+}
+
+function clearChartRefs() {
+    chart        = null;
+    spySeries    = null;
+    optSeries    = null;
+    spyMarkers   = null;
+    entryPriceLn = null;
+    entrySpyLn   = null;
+    strikeLn     = null;
+    tradeEntryLn = null;
+    tradeExitLn  = null;
+    mcFastSeries = null;
+    mcMidSeries  = null;
+    mcSlowSeries = null;
+    volSeries    = null;
+}
+
+function populateChart() {
+    applySpyData();
+    applyMarkers();
+    applySpyPriceLines();
+    applyTradePriceLines();
+    if (props.optBars.length) applyOptData();
+    applyMc();
+    applyVolumeData();
+    updateOverlayLines();
+}
+
+function rebuildChart(preserveVisibleRange = true) {
+    if (!container.value) return;
+    const visibleRange: LogicalRange | null = preserveVisibleRange
+        ? chart?.timeScale().getVisibleLogicalRange() ?? null
+        : null;
+
+    chart?.remove();
+    clearChartRefs();
+    makeChart();
+    populateChart();
+
+    if (visibleRange) {
+        chart?.timeScale().setVisibleLogicalRange(visibleRange);
+        updateOverlayLines();
+    }
 }
 
 // Tracks the last `dataVersion` we've fit-to. Bumped only by `loadSpy`, so
@@ -383,6 +434,8 @@ function applyTradePriceLines() {
 function ensureOptSeries() {
     if (!chart) return;
     if (!optSeries) {
+        const paneIndex = currentPaneLayout().option;
+        if (paneIndex === null) return;
         optSeries = chart.addSeries(
             AreaSeries,
             {
@@ -391,7 +444,7 @@ function ensureOptSeries() {
                 bottomColor: 'rgba(99,102,241,0)',
                 lineWidth: 2,
             },
-            4, // pane index 4 → bottom pane (after MC fast/mid/slow at 1/2/3)
+            paneIndex,
         );
     }
 }
@@ -492,13 +545,7 @@ function applyMc() {
 
 onMounted(() => {
     makeChart();
-    applySpyData();
-    applyMarkers();
-    applySpyPriceLines();
-    applyTradePriceLines();
-    if (props.optBars.length) applyOptData();
-    applyMc();
-    updateOverlayLines();
+    populateChart();
     if (container.value) {
         resizeObs = new ResizeObserver(() => updateOverlayLines());
         resizeObs.observe(container.value);
@@ -509,23 +556,12 @@ onBeforeUnmount(() => {
     resizeObs?.disconnect();
     resizeObs = null;
     chart?.remove();
-    chart = null;
-    spySeries = null;
-    optSeries = null;
-    spyMarkers = null;
-    entryPriceLn = null;
-    entrySpyLn = null;
-    strikeLn = null;
-    tradeEntryLn = null;
-    tradeExitLn = null;
-    mcFastSeries = null;
-    mcMidSeries = null;
-    mcSlowSeries = null;
+    clearChartRefs();
     tradeEntryLineX.value = null;
     tradeExitLineX.value = null;
 });
 
-watch(() => props.spyBars,        () => { applySpyData(); applyMarkers(); applySpyPriceLines(); applyTradePriceLines(); applyMc(); updateOverlayLines(); }, { deep: false });
+watch(() => props.spyBars,        () => { applySpyData(); applyMarkers(); applySpyPriceLines(); applyTradePriceLines(); applyMc(); applyVolumeData(); updateOverlayLines(); }, { deep: false });
 watch(() => props.entry,          () => { applyMarkers(); applySpyPriceLines(); updateOverlayLines(); }, { deep: true });
 watch(() => props.selectedTrade,  () => { applyMarkers(); applyTradePriceLines(); updateOverlayLines(); }, { deep: true });
 watch(() => props.strike,         applySpyPriceLines);
@@ -533,55 +569,25 @@ watch(() => props.optBars,        applyOptData, { deep: false });
 watch(() => props.entryOptPrice,  applyOptData);
 watch(() => props.mc, applyMc, { deep: false });
 
-watch(() => props.showSpy, (show) => {
+watch(() => props.showSpy, () => {
     if (!chart) return;
-    if (show) {
-        mountSpySeries();
-        applySpyData();
-        applyMarkers();
-        applySpyPriceLines();
-        applyTradePriceLines();
-    } else {
-        unmountSpySeries();
-    }
-    updateOverlayLines();
+    rebuildChart();
 });
 
-watch(() => props.showMc, (show) => {
+watch(() => props.showMc, () => {
     if (!chart) return;
-    if (show) {
-        mountMcSeries();
-        applyMc();
-    } else {
-        unmountMcSeries();
-    }
+    rebuildChart();
 });
 
+watch(() => props.showVolume, () => {
+    if (!chart) return;
+    rebuildChart();
+});
 
 watch(() => props.timeframe, () => {
     if (!container.value) return;
     resizeObs?.disconnect();
-    chart?.remove();
-    chart        = null;
-    spySeries    = null;
-    optSeries    = null;
-    spyMarkers   = null;
-    entryPriceLn = null;
-    entrySpyLn   = null;
-    strikeLn     = null;
-    tradeEntryLn = null;
-    tradeExitLn  = null;
-    mcFastSeries = null;
-    mcMidSeries  = null;
-    mcSlowSeries = null;
-    makeChart();
-    applySpyData();
-    applyMarkers();
-    applySpyPriceLines();
-    applyTradePriceLines();
-    if (props.optBars.length) applyOptData();
-    applyMc();
-    updateOverlayLines();
+    rebuildChart(false);
     if (container.value) {
         resizeObs = new ResizeObserver(() => updateOverlayLines());
         resizeObs.observe(container.value);
