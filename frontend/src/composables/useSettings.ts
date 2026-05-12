@@ -17,6 +17,8 @@ export interface Settings {
     ctype:     ContractType;
     /** Show the SPY candlestick pane. */
     showSpy:   boolean;
+    /** Show the SPY volume histogram pane. */
+    showVolume: boolean;
     /** Show the three MarketCycle line panes (fast/mid/slow). */
     showMc:    boolean;
     /** Replay-mode preferences. `playing` and the cursor are NOT persisted. */
@@ -28,6 +30,7 @@ const DEFAULTS: Settings = {
     timeframe: 'minute',
     ctype:     'call',
     showSpy:   true,
+    showVolume: true,
     showMc:    true,
     replay:    { enabled: false, speedSec: 2.0 },
 };
