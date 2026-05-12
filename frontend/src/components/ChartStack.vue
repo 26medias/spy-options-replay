@@ -197,13 +197,9 @@ function mountVolumeSeries() {
     if (layout.volume === null) return;
     volSeries = chart.addSeries(HistogramSeries, {
         priceFormat:      { type: 'volume' },
-        priceScaleId:     'vol',
         lastValueVisible: false,
         priceLineVisible: false,
     }, layout.volume);
-    chart.priceScale('vol', layout.volume).applyOptions({
-        scaleMargins: { top: 0.7, bottom: 0 },
-    });
 }
 
 function applyVolumeData() {
