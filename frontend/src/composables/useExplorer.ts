@@ -244,14 +244,14 @@ export function useExplorer(settings: () => Settings) {
         resetEntryDownstream();
         try {
             const s = settings();
-            const bars = await fetchSpy(s.date, s.timeframe);
+            const bars = await fetchSpy(s.symbol, s.date, s.timeframe);
             if (seq !== spySeq) return;          // stale; abandon
             spyBars.value = bars;
             dataVersion.value++;
-            if (!bars.length) errorMsg.value = 'No SPY data for this date.';
+            if (!bars.length) errorMsg.value = `No data for ${s.symbol} on this date.`;
             // MC is auxiliary: fire-and-handle independently. Failure
             // does not surface in errorMsg or affect spyBars rendering.
-            void fetchMarketcycle(s.date, s.timeframe)
+            void fetchMarketcycle(s.symbol, s.date, s.timeframe)
                 .then((data) => { if (seq === spySeq) mc.value = data; })
                 .catch((e) => {
                     console.warn('[useExplorer] marketcycle fetch failed:', e);
@@ -316,10 +316,10 @@ export function useExplorer(settings: () => Settings) {
         errorMsg.value = null;
         try {
             const s = settings();
-            const exp = await fetchExpiry(s.date, s.timeframe);
+            const exp = await fetchExpiry(s.symbol, s.date, s.timeframe);
             if (seq !== strikesSeq) return;          // stale; abandon
             expiry.value = exp;
-            const ks = await fetchStrikes(s.date, exp, entry.value.spy, ctype.value);
+            const ks = await fetchStrikes(s.symbol, s.date, exp, entry.value.spy, ctype.value);
             if (seq !== strikesSeq) return;          // stale; abandon
             strikes.value = ks;
             if (s.replay.enabled && entry.value && ks.length) {
