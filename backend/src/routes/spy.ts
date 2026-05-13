@@ -6,12 +6,13 @@ export const spy = new Hono();
 spy.get('/', async (c) => {
     const date = c.req.query('date');
     const timeframe = c.req.query('timeframe') ?? 'daily';
+    const symbol = c.req.query('symbol') ?? 'SPY';
     if (!date) return c.json({ message: 'date required' }, 400);
 
     const path =
         timeframe === 'minute'
-            ? `/v2/aggs/ticker/SPY/range/1/minute/${date}/${date}`
-            : `/v2/aggs/ticker/SPY/range/1/day/${date}/${todayISO()}`;
+            ? `/v2/aggs/ticker/${symbol}/range/1/minute/${date}/${date}`
+            : `/v2/aggs/ticker/${symbol}/range/1/day/${date}/${todayISO()}`;
     const params: Record<string, string | number> =
         timeframe === 'minute'
             ? { limit: 1000, sort: 'asc' }

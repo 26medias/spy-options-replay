@@ -47,4 +47,17 @@ describe('/spy', () => {
         expect(r.status).toBe(200);
         expect(await r.json()).toEqual([]);
     });
+
+    it('uses the provided symbol in the Polygon path', async () => {
+        const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(
+            new Response(JSON.stringify({ results: SAMPLE_BARS }), { status: 200 }),
+        );
+
+        const r = await app.request('/spy?date=2026-03-23&timeframe=daily&symbol=QQQ');
+        expect(r.status).toBe(200);
+
+        const url = fetchSpy.mock.calls[0][0] as string;
+        expect(url).toContain('QQQ');
+        expect(url).not.toContain('SPY');
+    });
 });
