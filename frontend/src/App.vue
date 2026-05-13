@@ -53,6 +53,11 @@ function setDate(v: string) {
     settings.value = { ...settings.value, date: v };
     void explorer.loadSpy();
 }
+function setSymbol(v: string) {
+    if (!v) return;
+    settings.value = { ...settings.value, symbol: v };
+    void explorer.loadSpy();
+}
 function setTimeframe(v: Timeframe) {
     explorer.spyBars.value = [];
     explorer.entry.value = null;
@@ -112,6 +117,7 @@ function onBeginReplayTrade(t: ContractType) {
             :can-play="explorer.spyBars.value.length > 0"
             @clear-error="explorer.errorMsg.value = null"
             @update:date="setDate"
+            @update:symbol="setSymbol"
             @update:timeframe="setTimeframe"
             @update:show-spy="setShowSpy"
             @update:show-volume="setShowVolume"
