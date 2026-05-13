@@ -18,22 +18,23 @@ async function get<T>(path: string): Promise<T> {
     return body as T;
 }
 
-export function fetchSpy(date: string, timeframe: 'minute' | 'daily'): Promise<Bar[]> {
-    return get<Bar[]>(`/spy?date=${date}&timeframe=${timeframe}`);
+export function fetchSpy(symbol: string, date: string, timeframe: 'minute' | 'daily'): Promise<Bar[]> {
+    return get<Bar[]>(`/spy?date=${date}&timeframe=${timeframe}&symbol=${symbol}`);
 }
 
-export function fetchExpiry(date: string, timeframe: 'minute' | 'daily'): Promise<string> {
-    return get<string>(`/expiry?date=${date}&timeframe=${timeframe}`);
+export function fetchExpiry(symbol: string, date: string, timeframe: 'minute' | 'daily'): Promise<string> {
+    return get<string>(`/expiry?date=${date}&timeframe=${timeframe}&symbol=${symbol}`);
 }
 
 export function fetchStrikes(
+    symbol: string,
     date: string,
     expiry: string,
     near: number,
     type: 'call' | 'put',
 ): Promise<number[]> {
     return get<number[]>(
-        `/strikes?date=${date}&expiry=${expiry}&near=${near}&type=${type}`,
+        `/strikes?date=${date}&expiry=${expiry}&near=${near}&type=${type}&symbol=${symbol}`,
     );
 }
 
@@ -51,8 +52,9 @@ export type McPoint = { t: number; v: number };
 export type McResponse = { fast: McPoint[]; mid: McPoint[]; slow: McPoint[] };
 
 export function fetchMarketcycle(
+    symbol: string,
     date: string,
     timeframe: 'minute' | 'daily',
 ): Promise<McResponse> {
-    return get<McResponse>(`/marketcycle?date=${date}&timeframe=${timeframe}`);
+    return get<McResponse>(`/marketcycle?date=${date}&timeframe=${timeframe}&symbol=${symbol}`);
 }
