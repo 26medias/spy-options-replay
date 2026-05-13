@@ -113,4 +113,28 @@ describe('/marketcycle', () => {
         expect(body.mid).toEqual([]);
         expect(body.slow.length).toBeGreaterThan(0);
     });
+
+    it('passes the symbol to all three Polygon paths', async () => {
+        const makeResp = (n: number) => {
+            const results = Array.from({ length: n }, (_, i) => ({
+                t: Date.UTC(2026, 2, 20) + i * 60_000,
+                o: 100, h: 100, l: 100, c: 100, v: 1000,
+            }));
+            return new Response(JSON.stringify({ results }), { status: 200 });
+        };
+
+        const fetchSpy = vi.spyOn(global, 'fetch')
+            .mockResolvedValueOnce(makeResp(200))
+            .mockResolvedValueOnce(makeResp(200))
+            .mockResolvedValueOnce(makeResp(200));
+
+        const r = await app.request('/marketcycle?date=2026-03-23&timeframe=minute&symbol=QQQ');
+        expect(r.status).toBe(200);
+
+        for (const call of fetchSpy.mock.calls) {
+            const url = call[0] as string;
+            expect(url).toContain('QQQ');
+            expect(url).not.toContain('SPY');
+        }
+    });
 });

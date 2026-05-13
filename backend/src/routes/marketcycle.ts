@@ -7,7 +7,7 @@ export const marketcycle = new Hono();
 type Tier = 'fast' | 'mid' | 'slow';
 
 interface TierSpec {
-    path: (start: string, end: string) => string;
+    path: (sym: string, s: string, e: string) => string;
     /** Range start, given the user-requested `date`. */
     rangeStart: (date: string) => string;
     /** Range end. */
@@ -32,39 +32,39 @@ function isoMinusMonths(date: string, months: number): string {
 const SPECS: Record<'minute' | 'daily', Record<Tier, TierSpec>> = {
     minute: {
         fast: {
-            path: (s, e) => `/v2/aggs/ticker/SPY/range/1/minute/${s}/${e}`,
-            rangeStart: (d) => isoMinusDays(d, 2),  // ~1 trading day, padded for weekends
+            path: (sym, s, e) => `/v2/aggs/ticker/${sym}/range/1/minute/${s}/${e}`,
+            rangeStart: (d) => isoMinusDays(d, 2),
             rangeEnd:   (d) => d,
             nativeCadence: true,
         },
         mid: {
-            path: (s, e) => `/v2/aggs/ticker/SPY/range/5/minute/${s}/${e}`,
-            rangeStart: (d) => isoMinusDays(d, 5),  // ~3 trading days padded
+            path: (sym, s, e) => `/v2/aggs/ticker/${sym}/range/5/minute/${s}/${e}`,
+            rangeStart: (d) => isoMinusDays(d, 5),
             rangeEnd:   (d) => d,
             nativeCadence: false,
         },
         slow: {
-            path: (s, e) => `/v2/aggs/ticker/SPY/range/15/minute/${s}/${e}`,
-            rangeStart: (d) => isoMinusDays(d, 11), // ~7 trading days padded
+            path: (sym, s, e) => `/v2/aggs/ticker/${sym}/range/15/minute/${s}/${e}`,
+            rangeStart: (d) => isoMinusDays(d, 11),
             rangeEnd:   (d) => d,
             nativeCadence: false,
         },
     },
     daily: {
         fast: {
-            path: (s, e) => `/v2/aggs/ticker/SPY/range/1/day/${s}/${e}`,
+            path: (sym, s, e) => `/v2/aggs/ticker/${sym}/range/1/day/${s}/${e}`,
             rangeStart: (d) => isoMinusMonths(d, 6),
             rangeEnd:   (_) => todayISO(),
             nativeCadence: true,
         },
         mid: {
-            path: (s, e) => `/v2/aggs/ticker/SPY/range/1/week/${s}/${e}`,
+            path: (sym, s, e) => `/v2/aggs/ticker/${sym}/range/1/week/${s}/${e}`,
             rangeStart: (d) => isoMinusMonths(d, 24),
             rangeEnd:   (_) => todayISO(),
             nativeCadence: false,
         },
         slow: {
-            path: (s, e) => `/v2/aggs/ticker/SPY/range/1/month/${s}/${e}`,
+            path: (sym, s, e) => `/v2/aggs/ticker/${sym}/range/1/month/${s}/${e}`,
             rangeStart: (d) => isoMinusMonths(d, 96),
             rangeEnd:   (_) => todayISO(),
             nativeCadence: false,
@@ -82,12 +82,13 @@ async function fetchTier(
     spec: TierSpec,
     date: string,
     dateStart: number,
+    symbol: string,
 ): Promise<{ t: number; v: number }[]> {
     const start = spec.rangeStart(date);
     const end = spec.rangeEnd(date);
     let bars: Bar[] = [];
     try {
-        const data = await massive<Bar>(spec.path(start, end), {
+        const data = await massive<Bar>(spec.path(symbol, start, end), {
             limit: 50000,
             sort: 'asc',
             adjusted: 'true',
@@ -129,6 +130,7 @@ async function fetchTier(
 marketcycle.get('/', async (c) => {
     const date = c.req.query('date');
     const tf = c.req.query('timeframe') ?? 'daily';
+    const symbol = c.req.query('symbol') ?? 'SPY';
     if (!date) return c.json({ message: 'date required' }, 400);
     if (tf !== 'minute' && tf !== 'daily') {
         return c.json({ message: 'timeframe must be minute or daily' }, 400);
@@ -142,9 +144,9 @@ marketcycle.get('/', async (c) => {
     const specs = SPECS[tf as 'minute' | 'daily'];
 
     const [fast, mid, slow] = await Promise.all([
-        fetchTier(specs.fast, date, dateStart),
-        fetchTier(specs.mid, date, dateStart),
-        fetchTier(specs.slow, date, dateStart),
+        fetchTier(specs.fast, date, dateStart, symbol),
+        fetchTier(specs.mid, date, dateStart, symbol),
+        fetchTier(specs.slow, date, dateStart, symbol),
     ]);
 
     return c.json({ fast, mid, slow });
