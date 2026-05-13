@@ -6,6 +6,7 @@ export const expiry = new Hono();
 expiry.get('/', async (c) => {
     const date = c.req.query('date');
     const timeframe = c.req.query('timeframe') ?? 'minute';
+    const symbol = c.req.query('symbol') ?? 'SPY';
     if (!date) return c.json({ message: 'date required' }, 400);
 
     if (timeframe === 'minute') {
@@ -20,7 +21,7 @@ expiry.get('/', async (c) => {
     const data = await massive<{ expiration_date: string }>(
         '/v3/reference/options/contracts',
         {
-            underlying_ticker: 'SPY',
+            underlying_ticker: symbol,
             contract_type: 'call',
             'expiration_date.gte': minExp,
             as_of: date,
