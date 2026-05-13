@@ -14,6 +14,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
     'clear-error': [];
+    'update:symbol':         [v: string];
     'update:date':           [v: string];
     'update:timeframe':      [v: Timeframe];
     'update:show-spy':       [v: boolean];
@@ -49,7 +50,17 @@ function navigate(direction: -1 | 1) {
 
 <template>
     <header class="topbar">
-        <span class="logo">SPY Options · v2</span>
+        <span class="logo">{{ settings.symbol }} Options · v2</span>
+
+        <span class="lbl">Symbol</span>
+        <input
+            class="symbol"
+            type="text"
+            :value="settings.symbol"
+            @input="($event.target as HTMLInputElement).value = ($event.target as HTMLInputElement).value.toUpperCase()"
+            @keydown.enter="($event.target as HTMLInputElement).blur()"
+            @blur="emit('update:symbol', ($event.target as HTMLInputElement).value || 'SPY')"
+        />
 
         <span class="lbl">Date</span>
         <div class="datenav">
@@ -91,9 +102,9 @@ function navigate(direction: -1 | 1) {
             <button
                 class="tog"
                 :class="{ on: settings.showSpy }"
-                title="Show/hide SPY pane"
+                title="Show/hide price pane"
                 @click="emit('update:show-spy', !settings.showSpy)"
-            >SPY</button>
+            >{{ settings.symbol }}</button>
             <button
                 class="tog"
                 :class="{ on: settings.showVolume }"
@@ -290,4 +301,18 @@ function navigate(direction: -1 | 1) {
     color: var(--text-dim);
     border-color: var(--border);
 }
+
+.symbol {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 5px 10px;
+    outline: none;
+    width: 60px;
+    text-transform: uppercase;
+}
+.symbol:focus { border-color: var(--accent); }
 </style>
