@@ -12,12 +12,13 @@ export interface ReplaySettings {
 }
 
 export interface Settings {
+    symbol:    string;
     date:      string;
     timeframe: Timeframe;
     ctype:     ContractType;
-    /** Show the SPY candlestick pane. */
+    /** Show the underlying candlestick pane. */
     showSpy:   boolean;
-    /** Show the SPY volume histogram pane. */
+    /** Show the underlying volume histogram pane. */
     showVolume: boolean;
     /** Show the three MarketCycle line panes (fast/mid/slow). */
     showMc:    boolean;
@@ -26,6 +27,7 @@ export interface Settings {
 }
 
 const DEFAULTS: Settings = {
+    symbol:    'SPY',
     date:      todayISO(),
     timeframe: 'minute',
     ctype:     'call',
