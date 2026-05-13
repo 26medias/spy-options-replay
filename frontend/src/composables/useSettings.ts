@@ -21,6 +21,8 @@ export interface Settings {
     showVolume: boolean;
     /** Show the three MarketCycle line panes (fast/mid/slow). */
     showMc:    boolean;
+    /** Show the orderflow bid/ask pane. */
+    showOrderflow: boolean;
     /** Replay-mode preferences. `playing` and the cursor are NOT persisted. */
     replay:    ReplaySettings;
 }
@@ -32,6 +34,7 @@ const DEFAULTS: Settings = {
     showSpy:   true,
     showVolume: true,
     showMc:    true,
+    showOrderflow: false,
     replay:    { enabled: false, speedSec: 2.0 },
 };
 

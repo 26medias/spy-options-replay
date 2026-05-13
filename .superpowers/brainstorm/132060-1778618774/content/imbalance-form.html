@@ -1,0 +1,170 @@
+<h2>How should the bid/ask imbalance be displayed?</h2>
+<p class="subtitle">Three visual forms — each shows the same underlying signal differently</p>
+
+<div class="cards">
+
+  <!-- Option A: Delta Histogram -->
+  <div class="card" data-choice="a" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div style="background:#0d0f17;padding:10px;border-radius:6px;">
+        <div style="color:#94a3b8;font-size:9px;letter-spacing:1px;margin-bottom:4px;font-family:monospace;">SPY CANDLES (above)</div>
+        <svg width="100%" height="55" viewBox="0 0 300 55">
+          <rect width="300" height="55" fill="#0d0f17"/>
+          <line x1="0" y1="27" x2="300" y2="27" stroke="#252837" stroke-width="1"/>
+          <!-- Green bars (bid > ask) -->
+          <rect x="5"   y="7"  width="10" height="20" fill="rgba(34,197,94,0.7)"  rx="1"/>
+          <rect x="20"  y="12" width="10" height="15" fill="rgba(34,197,94,0.7)"  rx="1"/>
+          <rect x="35"  y="3"  width="10" height="24" fill="rgba(34,197,94,0.7)"  rx="1"/>
+          <rect x="50"  y="10" width="10" height="17" fill="rgba(34,197,94,0.7)"  rx="1"/>
+          <!-- Red bars (ask > bid) -->
+          <rect x="65"  y="27" width="10" height="12" fill="rgba(239,68,68,0.7)"  rx="1"/>
+          <rect x="80"  y="27" width="10" height="22" fill="rgba(239,68,68,0.7)"  rx="1"/>
+          <rect x="95"  y="27" width="10" height="8"  fill="rgba(239,68,68,0.7)"  rx="1"/>
+          <!-- Green again -->
+          <rect x="110" y="14" width="10" height="13" fill="rgba(34,197,94,0.7)"  rx="1"/>
+          <rect x="125" y="8"  width="10" height="19" fill="rgba(34,197,94,0.7)"  rx="1"/>
+          <rect x="140" y="5"  width="10" height="22" fill="rgba(34,197,94,0.7)"  rx="1"/>
+          <!-- Red -->
+          <rect x="155" y="27" width="10" height="16" fill="rgba(239,68,68,0.7)"  rx="1"/>
+          <rect x="170" y="27" width="10" height="25" fill="rgba(239,68,68,0.7)"  rx="1"/>
+          <!-- Green -->
+          <rect x="185" y="11" width="10" height="16" fill="rgba(34,197,94,0.7)"  rx="1"/>
+          <rect x="200" y="6"  width="10" height="21" fill="rgba(34,197,94,0.7)"  rx="1"/>
+          <rect x="215" y="4"  width="10" height="23" fill="rgba(34,197,94,0.7)"  rx="1"/>
+          <!-- Red -->
+          <rect x="230" y="27" width="10" height="10" fill="rgba(239,68,68,0.7)"  rx="1"/>
+          <rect x="245" y="27" width="10" height="18" fill="rgba(239,68,68,0.7)"  rx="1"/>
+          <!-- Green -->
+          <rect x="260" y="9"  width="10" height="18" fill="rgba(34,197,94,0.7)"  rx="1"/>
+          <rect x="275" y="13" width="10" height="14" fill="rgba(34,197,94,0.7)"  rx="1"/>
+          <!-- Zero line label -->
+          <text x="290" y="25" fill="#64748b" font-size="8" font-family="monospace">0</text>
+        </svg>
+        <div style="display:flex;gap:12px;font-size:9px;font-family:monospace;margin-top:4px;">
+          <span style="color:#22c55e">▲ bid &gt; ask</span>
+          <span style="color:#ef4444">▼ ask &gt; bid</span>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>A — Delta histogram</h3>
+      <p>A bar per candle showing <code>bid_size − ask_size</code>. Green bars above zero = net buying pressure; red bars below = selling pressure. Follows the same visual pattern as the existing Volume pane.</p>
+    </div>
+  </div>
+
+  <!-- Option B: Ratio line 0-100 -->
+  <div class="card" data-choice="b" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div style="background:#0d0f17;padding:10px;border-radius:6px;">
+        <div style="color:#94a3b8;font-size:9px;letter-spacing:1px;margin-bottom:4px;font-family:monospace;">SPY CANDLES (above)</div>
+        <svg width="100%" height="55" viewBox="0 0 300 55">
+          <rect width="300" height="55" fill="#0d0f17"/>
+          <!-- Grid lines at 20, 50, 80 -->
+          <line x1="0" y1="9"  x2="300" y2="9"  stroke="#1e2333" stroke-width="1" stroke-dasharray="2,2"/>
+          <line x1="0" y1="27" x2="300" y2="27" stroke="#252837" stroke-width="1.5"/>
+          <line x1="0" y1="45" x2="300" y2="45" stroke="#1e2333" stroke-width="1" stroke-dasharray="2,2"/>
+          <!-- Labels -->
+          <text x="291" y="8"  fill="#475569" font-size="7" font-family="monospace">80</text>
+          <text x="291" y="29" fill="#64748b" font-size="7" font-family="monospace">50</text>
+          <text x="291" y="48" fill="#475569" font-size="7" font-family="monospace">20</text>
+          <!-- Ratio line -->
+          <path d="M0,20 C15,18 25,15 40,12 C55,10 65,13 80,25 C95,37 105,42 120,38 C135,34 145,28 160,22 C175,16 185,11 200,9 C215,7 225,10 240,18 C255,26 265,34 280,28 C290,24 295,20 300,18"
+                stroke="#38bdf8" stroke-width="1.5" fill="none"/>
+          <!-- Above-50 fill -->
+          <path d="M0,20 C15,18 25,15 40,12 C55,10 65,13 80,25 L80,27 L40,27 L0,27 Z" fill="rgba(56,189,248,0.12)"/>
+          <path d="M80,25 C95,37 105,42 120,38 L120,27 L80,27 Z" fill="rgba(239,68,68,0.08)"/>
+          <path d="M120,38 C135,34 145,28 160,22 C175,16 185,11 200,9 C215,7 225,10 240,18 C255,26 265,34 280,28 L280,27 L120,27 Z" fill="rgba(56,189,248,0.1)"/>
+        </svg>
+        <div style="display:flex;gap:12px;font-size:9px;font-family:monospace;margin-top:4px;">
+          <span style="color:#38bdf8">line = bid/(bid+ask) × 100</span>
+          <span style="color:#64748b">50 = balanced</span>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>B — Ratio line (0–100)</h3>
+      <p>A single line showing <code>bid_size / (bid_size + ask_size) × 100</code>. Reads like the Market Cycle panes: above 50 = bid-heavy, below 50 = ask-heavy. Level lines at 20/50/80.</p>
+    </div>
+  </div>
+
+  <!-- Option C: Mirrored bars -->
+  <div class="card" data-choice="c" onclick="toggleSelect(this)">
+    <div class="card-image">
+      <div style="background:#0d0f17;padding:10px;border-radius:6px;">
+        <div style="color:#94a3b8;font-size:9px;letter-spacing:1px;margin-bottom:4px;font-family:monospace;">SPY CANDLES (above)</div>
+        <svg width="100%" height="55" viewBox="0 0 300 55">
+          <rect width="300" height="55" fill="#0d0f17"/>
+          <line x1="0" y1="27" x2="300" y2="27" stroke="#334155" stroke-width="1"/>
+          <!-- Mirrored pairs: bid up (green), ask down (red) -->
+          <!-- bar 1 -->
+          <rect x="5"   y="13" width="9" height="14" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="5"   y="27" width="9" height="8"  fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 2 -->
+          <rect x="20"  y="17" width="9" height="10" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="20"  y="27" width="9" height="15" fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 3 -->
+          <rect x="35"  y="9"  width="9" height="18" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="35"  y="27" width="9" height="10" fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 4 -->
+          <rect x="50"  y="15" width="9" height="12" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="50"  y="27" width="9" height="18" fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 5 -->
+          <rect x="65"  y="11" width="9" height="16" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="65"  y="27" width="9" height="7"  fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 6 -->
+          <rect x="80"  y="8"  width="9" height="19" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="80"  y="27" width="9" height="12" fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 7 -->
+          <rect x="95"  y="16" width="9" height="11" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="95"  y="27" width="9" height="20" fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 8 -->
+          <rect x="110" y="12" width="9" height="15" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="110" y="27" width="9" height="9"  fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 9 -->
+          <rect x="125" y="7"  width="9" height="20" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="125" y="27" width="9" height="6"  fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 10 -->
+          <rect x="140" y="10" width="9" height="17" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="140" y="27" width="9" height="14" fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 11 -->
+          <rect x="155" y="14" width="9" height="13" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="155" y="27" width="9" height="22" fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 12 -->
+          <rect x="170" y="6"  width="9" height="21" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="170" y="27" width="9" height="11" fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 13 -->
+          <rect x="185" y="11" width="9" height="16" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="185" y="27" width="9" height="17" fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 14 -->
+          <rect x="200" y="9"  width="9" height="18" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="200" y="27" width="9" height="8"  fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 15 -->
+          <rect x="215" y="13" width="9" height="14" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="215" y="27" width="9" height="19" fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 16 -->
+          <rect x="230" y="5"  width="9" height="22" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="230" y="27" width="9" height="10" fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 17 -->
+          <rect x="245" y="10" width="9" height="17" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="245" y="27" width="9" height="13" fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 18 -->
+          <rect x="260" y="8"  width="9" height="19" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="260" y="27" width="9" height="16" fill="rgba(239,68,68,0.65)"  rx="1"/>
+          <!-- bar 19 -->
+          <rect x="275" y="12" width="9" height="15" fill="rgba(34,197,94,0.65)"  rx="1"/>
+          <rect x="275" y="27" width="9" height="9"  fill="rgba(239,68,68,0.65)"  rx="1"/>
+        </svg>
+        <div style="display:flex;gap:12px;font-size:9px;font-family:monospace;margin-top:4px;">
+          <span style="color:#22c55e">▲ bid size</span>
+          <span style="color:#ef4444">▼ ask size</span>
+          <span style="color:#64748b">(absolute, mirrored)</span>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>C — Mirrored bid/ask bars</h3>
+      <p>Bid size grows upward (green), ask size grows downward (red), mirrored at a center line. Shows both absolute sizes at a glance. Taller green = more bids; taller red = more asks.</p>
+    </div>
+  </div>
+
+</div>

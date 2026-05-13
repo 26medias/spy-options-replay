@@ -1,0 +1,64 @@
+- generic [ref=e3]:
+  - banner [ref=e4]:
+    - generic [ref=e5]: SPY Options · v2
+    - generic [ref=e6]: Date
+    - generic [ref=e7]:
+      - button "◀" [ref=e8] [cursor=pointer]
+      - textbox [ref=e9]: 2026-05-11
+      - button "▶" [disabled] [ref=e10]
+    - generic [ref=e11]:
+      - button "Minute" [active] [ref=e12] [cursor=pointer]
+      - button "Daily" [ref=e13] [cursor=pointer]
+    - generic [ref=e14]:
+      - button "SPY" [ref=e15] [cursor=pointer]
+      - button "VOL" [ref=e16] [cursor=pointer]
+      - button "MC" [ref=e17] [cursor=pointer]
+      - button "OFB" [ref=e18] [cursor=pointer]
+    - button "Replay" [ref=e19] [cursor=pointer]
+  - main [ref=e21]:
+    - generic [ref=e22]:
+      - table [ref=e252]:
+        - row [ref=e253]:
+          - cell
+          - cell [ref=e254]
+          - cell [ref=e258]
+        - row [ref=e262]:
+          - cell [ref=e263]
+        - row [ref=e265]:
+          - cell
+          - cell [ref=e266]
+          - cell [ref=e270]
+        - row [ref=e274]:
+          - cell [ref=e275]
+        - row [ref=e277]:
+          - cell
+          - cell [ref=e278]
+          - cell [ref=e282]
+        - row [ref=e286]:
+          - cell [ref=e287]
+        - row [ref=e289]:
+          - cell
+          - cell [ref=e290]
+          - cell [ref=e294]
+        - row [ref=e298]:
+          - cell [ref=e299]
+        - row [ref=e301]:
+          - cell
+          - cell [ref=e302]
+          - cell [ref=e306]
+        - row [ref=e310]:
+          - cell [ref=e311]
+        - row [ref=e313]:
+          - cell
+          - cell [ref=e314]
+          - cell [ref=e318]
+        - row [ref=e322]:
+          - cell
+          - cell [ref=e323]
+          - cell [ref=e327]
+      - generic:
+        - generic: 9:30 OPEN
+      - generic:
+        - generic: 16:00 CLOSE
+    - complementary [ref=e91]:
+      - generic [ref=e92]: click a candle to set entry

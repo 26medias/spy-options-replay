@@ -14,15 +14,16 @@ const props = defineProps<{
 
 const emit = defineEmits<{
     'clear-error': [];
-    'update:date':           [v: string];
-    'update:timeframe':      [v: Timeframe];
-    'update:show-spy':       [v: boolean];
-    'update:show-volume':    [v: boolean];
-    'update:show-mc':        [v: boolean];
-    'update:replay-enabled': [v: boolean];
-    'update:replay-speed':   [v: number];
-    'replay-toggle-play':    [];
-    'replay-restart':        [];
+    'update:date':            [v: string];
+    'update:timeframe':       [v: Timeframe];
+    'update:show-spy':        [v: boolean];
+    'update:show-volume':     [v: boolean];
+    'update:show-mc':         [v: boolean];
+    'update:show-orderflow':  [v: boolean];
+    'update:replay-enabled':  [v: boolean];
+    'update:replay-speed':    [v: number];
+    'replay-toggle-play':     [];
+    'replay-restart':         [];
 }>();
 
 // Computed at component setup. The cutoff (10pm ET) is rare enough to justify
@@ -106,6 +107,15 @@ function navigate(direction: -1 | 1) {
                 title="Show/hide MarketCycle panes"
                 @click="emit('update:show-mc', !settings.showMc)"
             >MC</button>
+            <button
+                class="tog"
+                :class="{ on: settings.showOrderflow }"
+                :disabled="settings.timeframe !== 'minute'"
+                :title="settings.timeframe === 'minute'
+                    ? 'Show/hide order flow balance pane'
+                    : 'Order flow is minute-only'"
+                @click="emit('update:show-orderflow', !settings.showOrderflow)"
+            >OFB</button>
         </div>
 
         <button

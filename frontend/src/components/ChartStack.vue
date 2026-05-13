@@ -21,7 +21,7 @@ import {
     type Time,
     type LogicalRange,
 } from 'lightweight-charts';
-import type { Bar, McResponse } from '../composables/useApi';
+import type { Bar, McResponse, OrderflowBar } from '../composables/useApi';
 import type { EntryPoint, TradeRecord } from '../composables/useExplorer';
 import { chartPaneLayout } from '../lib/chartPanes';
 import { etFormat, etTimestamp } from '../lib/time';
@@ -64,6 +64,8 @@ const props = defineProps<{
     canSelectEntry: boolean;
     /** Bumped by useExplorer on a fresh fetch — triggers a one-time refit. */
     dataVersion: number;
+    showOrderflow: boolean;
+    orderflow:     OrderflowBar[];
 }>();
 
 const emit = defineEmits<{
@@ -95,6 +97,8 @@ let mcFastSeries: ISeriesApi<'Line'> | null = null;
 let mcMidSeries:  ISeriesApi<'Line'> | null = null;
 let mcSlowSeries: ISeriesApi<'Line'> | null = null;
 let volSeries:    ISeriesApi<'Histogram'> | null = null;
+let ofbBidSeries: ISeriesApi<'Histogram'> | null = null;
+let ofbAskSeries: ISeriesApi<'Histogram'> | null = null;
 
 function timeToBarIdx(t: Time): number {
     const tsSec = typeof t === 'number' ? t : 0;
@@ -109,10 +113,11 @@ function tradingDay(): string | null {
 
 function currentPaneLayout() {
     return chartPaneLayout({
-        showSpy:    props.showSpy,
-        showVolume: props.showVolume,
-        showMc:     props.showMc,
-        showOption: props.optBars.length > 0,
+        showSpy:       props.showSpy,
+        showVolume:    props.showVolume,
+        showMc:        props.showMc,
+        showOption:    props.optBars.length > 0,
+        showOrderflow: props.showOrderflow,
     });
 }
 
@@ -202,6 +207,28 @@ function mountVolumeSeries() {
     }, layout.volume);
 }
 
+function mountOrderflowSeries() {
+    if (!chart || ofbBidSeries) return;
+    const layout = currentPaneLayout();
+    if (layout.orderflow === null) return;
+    const seriesOpts = {
+        priceFormat:      { type: 'volume' as const },
+        lastValueVisible: false,
+        priceLineVisible: false,
+        priceScaleId:     'right',
+    };
+    ofbBidSeries = chart.addSeries(HistogramSeries, seriesOpts, layout.orderflow);
+    ofbAskSeries = chart.addSeries(HistogramSeries, seriesOpts, layout.orderflow);
+    ofbBidSeries.createPriceLine({
+        price:            0,
+        color:            'rgba(148,163,184,0.3)',
+        lineStyle:        LineStyle.Solid,
+        lineWidth:        1,
+        axisLabelVisible: false,
+        title:            '',
+    });
+}
+
 function applyVolumeData() {
     if (!volSeries) return;
     const data: HistogramData[] = props.spyBars.map((b) => ({
@@ -210,6 +237,33 @@ function applyVolumeData() {
         color: b.c >= b.o ? 'rgba(34,197,94,0.5)' : 'rgba(239,68,68,0.5)',
     }));
     volSeries.setData(data);
+}
+
+function applyOrderflowData() {
+    if (!ofbBidSeries || !ofbAskSeries) return;
+    if (!props.orderflow.length) {
+        ofbBidSeries.setData([]);
+        ofbAskSeries.setData([]);
+        return;
+    }
+    const peak = props.orderflow.reduce((m, b) => Math.max(m, b.bid, b.ask), 0) || 1;
+    const autoscale = () => ({ priceRange: { minValue: -peak, maxValue: peak } });
+    ofbBidSeries.applyOptions({ autoscaleInfoProvider: autoscale });
+    ofbAskSeries.applyOptions({ autoscaleInfoProvider: autoscale });
+    ofbBidSeries.setData(
+        props.orderflow.map((b) => ({
+            time:  Math.floor(b.t / 1000) as UTCTimestamp,
+            value: b.bid,
+            color: 'rgba(34,197,94,0.65)',
+        })),
+    );
+    ofbAskSeries.setData(
+        props.orderflow.map((b) => ({
+            time:  Math.floor(b.t / 1000) as UTCTimestamp,
+            value: -b.ask,
+            color: 'rgba(239,68,68,0.65)',
+        })),
+    );
 }
 
 function makeChart() {
@@ -239,9 +293,10 @@ function makeChart() {
         autoSize: true,
     });
 
-    if (props.showSpy)    mountSpySeries();
-    if (props.showVolume) mountVolumeSeries();
-    if (props.showMc)     mountMcSeries();
+    if (props.showSpy)       mountSpySeries();
+    if (props.showVolume)    mountVolumeSeries();
+    if (props.showMc)        mountMcSeries();
+    if (props.showOrderflow) mountOrderflowSeries();
 
     chart.subscribeClick((param) => {
         if (!props.canSelectEntry) return;
@@ -276,6 +331,8 @@ function clearChartRefs() {
     mcMidSeries  = null;
     mcSlowSeries = null;
     volSeries    = null;
+    ofbBidSeries = null;
+    ofbAskSeries = null;
 }
 
 function populateChart() {
@@ -286,6 +343,7 @@ function populateChart() {
     if (props.optBars.length) applyOptData();
     applyMc();
     applyVolumeData();
+    applyOrderflowData();
     updateOverlayLines();
 }
 
@@ -588,6 +646,13 @@ watch(() => props.showVolume, () => {
     if (!chart) return;
     rebuildChart();
 });
+
+watch(() => props.showOrderflow, () => {
+    if (!chart) return;
+    rebuildChart();
+});
+
+watch(() => props.orderflow, applyOrderflowData, { deep: false });
 
 watch(() => props.timeframe, () => {
     rebuildChart(false);

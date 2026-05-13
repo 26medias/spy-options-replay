@@ -5,8 +5,10 @@ import {
     fetchStrikes,
     fetchOption,
     fetchMarketcycle,
+    fetchOrderflow,
     type Bar,
     type McResponse,
+    type OrderflowBar,
 } from './useApi';
 import { buildTicker } from '../lib/ticker';
 import { clipBarsToCursor, clipMcToCursor, tickReducer } from '../lib/replay';
@@ -49,6 +51,7 @@ export function useExplorer(settings: () => Settings) {
     const spyBars = ref<Bar[]>([]);
     const entry = ref<EntryPoint | null>(null);
     const mc = ref<McResponse | null>(null);
+    const orderflow = ref<OrderflowBar[]>([]);
 
     // Option contract state
     const ctype = ref<'call' | 'put'>(settings().ctype);
@@ -96,6 +99,9 @@ export function useExplorer(settings: () => Settings) {
     );
     const visibleMc = computed<McResponse | null>(() =>
         clipMcToCursor(mc.value, effectiveCursor.value) as McResponse | null,
+    );
+    const visibleOrderflow = computed<OrderflowBar[]>(() =>
+        clipBarsToCursor(orderflow.value, effectiveCursor.value),
     );
     const currentReplayBar = computed<Bar | null>(() => {
         if (!settings().replay.enabled) return null;
@@ -241,6 +247,7 @@ export function useExplorer(settings: () => Settings) {
         entry.value = null;
         activeTradeId.value = null;
         mc.value = null;
+        orderflow.value = [];
         resetEntryDownstream();
         try {
             const s = settings();
@@ -256,6 +263,12 @@ export function useExplorer(settings: () => Settings) {
                 .catch((e) => {
                     console.warn('[useExplorer] marketcycle fetch failed:', e);
                     if (seq === spySeq) mc.value = null;
+                });
+            void fetchOrderflow(s.date, s.timeframe)
+                .then((data) => { if (seq === spySeq) orderflow.value = data; })
+                .catch((e) => {
+                    console.warn('[useExplorer] orderflow fetch failed:', e);
+                    if (seq === spySeq) orderflow.value = [];
                 });
         } catch (e) {
             if (seq !== spySeq) return;          // don't surface stale errors
@@ -451,8 +464,8 @@ export function useExplorer(settings: () => Settings) {
     }
 
     return {
-        spyBars, entry, mc,
-        visibleSpyBars, visibleOptBars, visibleMc,
+        spyBars, entry, mc, orderflow,
+        visibleSpyBars, visibleOptBars, visibleMc, visibleOrderflow,
         currentReplayBar, selectedTrade,
         ctype, expiry, strikes, strike, ticker, optBars, entryOptPrice,
         trades, activeTradeId, selectedTradeId,
