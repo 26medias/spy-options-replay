@@ -49,4 +49,22 @@ describe('/strikes', () => {
         expect(r.status).toBe(200);
         expect(await r.json()).toEqual([650, 655]);
     });
+
+    it('passes the symbol to Polygon as underlying_ticker', async () => {
+        const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(
+            new Response(
+                JSON.stringify({ results: [{ strike_price: 480 }] }),
+                { status: 200 },
+            ),
+        );
+
+        const r = await app.request(
+            '/strikes?date=2026-03-23&expiry=2026-04-24&near=480&type=call&symbol=QQQ',
+        );
+        expect(r.status).toBe(200);
+
+        const url = fetchSpy.mock.calls[0][0] as string;
+        expect(url).toContain('QQQ');
+        expect(url).not.toContain('SPY');
+    });
 });

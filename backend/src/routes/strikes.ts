@@ -7,6 +7,7 @@ strikes.get('/', async (c) => {
     const date = c.req.query('date');
     const expiryParam = c.req.query('expiry');
     const nearStr = c.req.query('near');
+    const symbol = c.req.query('symbol') ?? 'SPY';
     if (!date || !expiryParam || !nearStr) {
         return c.json({ message: 'date, expiry, and near are required' }, 400);
     }
@@ -15,7 +16,7 @@ strikes.get('/', async (c) => {
     const data = await massive<{ strike_price: number }>(
         '/v3/reference/options/contracts',
         {
-            underlying_ticker: 'SPY',
+            underlying_ticker: symbol,
             expiration_date: expiryParam,
             'strike_price.gte': Math.round(near * 0.94 * 100) / 100,
             'strike_price.lte': Math.round(near * 1.06 * 100) / 100,
