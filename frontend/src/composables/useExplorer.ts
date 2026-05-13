@@ -336,7 +336,7 @@ export function useExplorer(settings: () => Settings) {
     async function selectStrike(k: number) {
         if (!entry.value || !expiry.value) return;
         strike.value = k;
-        ticker.value = buildTicker(k, ctype.value, expiry.value);
+        ticker.value = buildTicker(settings().symbol, k, ctype.value, expiry.value);
         await loadOption();
     }
 
