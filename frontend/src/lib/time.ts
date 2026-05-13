@@ -77,13 +77,15 @@ export function nextTradingDay(dateStr: string): string {
 }
 
 /**
- * Latest date the upstream API serves data for. Polygon/Massive publishes the
- * day's aggregates around 10pm ET, so before that we can only ask for T-1.
+ * Latest date the upstream API serves data for. Weekdays are always selectable
+ * (intraday data is available throughout the trading day). Weekend days fall
+ * back to the most recent Friday.
  */
 export function maxAvailableDate(): string {
-    const etHour = Number(ET_HOUR.format(new Date())) % 24;
     const today = todayISO();
-    return etHour >= 22 ? today : previousDay(today);
+    const dow = utcWeekday(today);
+    if (dow >= 1 && dow <= 5) return today; // Mon–Fri
+    return previousTradingDay(today);        // Sat/Sun → last Friday
 }
 
 /**
