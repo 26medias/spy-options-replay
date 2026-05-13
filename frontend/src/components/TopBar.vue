@@ -315,4 +315,39 @@ function navigate(direction: -1 | 1) {
     text-transform: uppercase;
 }
 .symbol:focus { border-color: var(--accent); }
+
+/* Prevent logo from ever wrapping on any screen size */
+.logo { white-space: nowrap; flex-shrink: 0; }
+
+@media (max-width: 1023px) {
+    .topbar {
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+        flex-wrap: nowrap;
+        padding: 0 10px;
+        gap: 8px;
+    }
+    .topbar::-webkit-scrollbar { display: none; }
+
+    /* Prevent any child from shrinking so the bar stays scrollable */
+    .lbl,
+    .symbol,
+    .date,
+    .datenav,
+    .toggles,
+    .tog,
+    .navbtn,
+    .replay-btn,
+    .replay-ctrls,
+    .hint,
+    .err {
+        flex-shrink: 0;
+    }
+
+    /* Slightly larger touch targets */
+    .tog { padding: 7px 14px; }
+    .navbtn { padding: 0 10px; min-height: 34px; }
+}
 </style>

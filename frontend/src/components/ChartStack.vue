@@ -641,6 +641,14 @@ watch(() => props.timeframe, () => {
     min-height: 0;
 }
 
+@media (max-width: 1023px) {
+    .wrapper {
+        flex: none;
+        height: 45vh;
+        min-height: 280px;
+    }
+}
+
 .vline {
     position: absolute;
     top: 0;

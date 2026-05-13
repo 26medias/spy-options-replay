@@ -207,4 +207,22 @@ function onBeginReplayTrade(t: ContractType) {
     border: 1px dashed var(--border); border-radius: var(--r);
     display: grid; place-items: center; color: var(--text-dimmer); padding: 28px 14px; text-align: center;
 }
+
+@media (max-width: 1023px) {
+    .main {
+        flex-direction: column;
+        overflow-y: auto;
+        padding: 8px;
+        gap: 8px;
+    }
+    .sidebar {
+        width: 100%;
+        flex-shrink: 0;
+        overflow: visible;
+    }
+    .placeholder {
+        min-height: 80px;
+        flex: none;
+    }
+}
 </style>

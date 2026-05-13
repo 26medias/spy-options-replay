@@ -228,4 +228,12 @@ hr { border: none; border-top: 1px solid var(--border); margin: 8px 0; }
     color: var(--text-dimmer);
     text-align: center;
 }
+
+@media (max-width: 1023px) {
+    .k { font-size: 12px; }
+    .v { font-size: 12px; }
+    .row { margin-bottom: 8px; }
+    .big { font-size: 26px; }
+    .close-btn { padding: 6px 12px; font-size: 11px; }
+}
 </style>

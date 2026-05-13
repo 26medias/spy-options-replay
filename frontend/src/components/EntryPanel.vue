@@ -257,4 +257,12 @@ function chooseType(t: ContractType) {
 }
 
 .empty { color: var(--text-dimmer); font-size: 11px; }
+
+@media (max-width: 1023px) {
+    .pill { padding: 8px 12px; font-size: 12px; }
+    .t-btn { padding: 10px; font-size: 13px; }
+    .confirm { padding: 12px; font-size: 13px; }
+    .val { font-size: 16px; }
+    .strike-grid { max-height: 320px; }
+}
 </style>
