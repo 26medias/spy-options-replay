@@ -9,14 +9,15 @@ expiry.get('/', async (c) => {
     const symbol = c.req.query('symbol') ?? 'SPY';
     if (!date) return c.json({ message: 'date required' }, 400);
 
-    if (timeframe === 'minute') {
-        return c.json(date); // 0DTE
+    // For daily, the minimum expiry is 30 days out (we want a longer-dated contract).
+    // For minute, we want the nearest expiry on or after today — 0DTE for symbols
+    // that have daily options (SPY), or the next weekly/monthly for others (NVDA, QQQ…).
+    let minExp = date;
+    if (timeframe === 'daily') {
+        const d = new Date(date + 'T00:00:00Z');
+        d.setUTCDate(d.getUTCDate() + 30);
+        minExp = d.toISOString().slice(0, 10);
     }
-
-    // Compute date + 30 days as fallback / lower bound
-    const d = new Date(date + 'T00:00:00Z');
-    d.setUTCDate(d.getUTCDate() + 30);
-    const minExp = d.toISOString().slice(0, 10);
 
     const data = await massive<{ expiration_date: string }>(
         '/v3/reference/options/contracts',
