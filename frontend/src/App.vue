@@ -5,12 +5,15 @@ import ChartStack from './components/ChartStack.vue';
 import EntryPanel from './components/EntryPanel.vue';
 import StatsPanel from './components/StatsPanel.vue';
 import TradesTable from './components/TradesTable.vue';
+import WatchlistPanel from './components/WatchlistPanel.vue';
 import { useSettings, type Timeframe, type ContractType } from './composables/useSettings';
 import { useExplorer } from './composables/useExplorer';
+import { useWatchlists } from './composables/useWatchlists';
 import { maxAvailableDate } from './lib/time';
 
 const settings = useSettings();
 const explorer = useExplorer(() => settings.value);
+const watchlists = useWatchlists();
 
 function isEditableTarget(el: Element | null): boolean {
     if (!el) return false;
@@ -115,6 +118,8 @@ function onBeginReplayTrade(t: ContractType) {
             :playing="explorer.playing.value"
             :at-replay-end="explorer.atReplayEnd.value"
             :can-play="explorer.spyBars.value.length > 0"
+            :watchlist-open="watchlists.ui.value.columnOpen"
+            @update:watchlist-open="watchlists.setColumnOpen"
             @clear-error="explorer.errorMsg.value = null"
             @update:date="setDate"
             @update:symbol="setSymbol"
@@ -194,6 +199,12 @@ function onBeginReplayTrade(t: ContractType) {
                     click a candle to set entry
                 </div>
             </aside>
+            <WatchlistPanel
+                v-if="watchlists.ui.value.columnOpen"
+                :wl="watchlists"
+                :current-symbol="settings.symbol"
+                @select-symbol="setSymbol"
+            />
         </main>
     </div>
 </template>

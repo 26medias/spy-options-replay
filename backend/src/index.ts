@@ -9,10 +9,16 @@ import { expiry } from './routes/expiry.js';
 import { strikes } from './routes/strikes.js';
 import { option } from './routes/option.js';
 import { marketcycle } from './routes/marketcycle.js';
+import { quotes } from './routes/quotes.js';
+import { watchlists } from './routes/watchlists.js';
+import { closePool } from './lib/db.js';
 
 export const app = new Hono();
 
-app.use('*', cors({ origin: process.env.CORS_ORIGIN ?? '*' }));
+app.use('*', cors({
+    origin: process.env.CORS_ORIGIN ?? '*',
+    allowMethods: ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+}));
 
 app.get('/', (c) => c.text('findata-api ok'));
 app.route('/spy', spy);
@@ -20,6 +26,8 @@ app.route('/expiry', expiry);
 app.route('/strikes', strikes);
 app.route('/option', option);
 app.route('/marketcycle', marketcycle);
+app.route('/quotes', quotes);
+app.route('/watchlists', watchlists);
 
 // Google Cloud Functions HTTP handler — adapts Node req/res to Web Fetch API.
 // Deploy with: gcloud functions deploy findata-api --entry-point handler ...
@@ -54,4 +62,5 @@ if (isMain) {
     serve({ fetch: app.fetch, port }, (info) => {
         console.log(`findata-api listening on :${info.port}`);
     });
+    process.on('SIGTERM', async () => { await closePool(); process.exit(0); });
 }

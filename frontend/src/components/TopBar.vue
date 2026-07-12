@@ -10,6 +10,7 @@ const props = defineProps<{
     playing: boolean;
     atReplayEnd: boolean;
     canPlay: boolean;
+    watchlistOpen: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -24,6 +25,7 @@ const emit = defineEmits<{
     'update:replay-speed':   [v: number];
     'replay-toggle-play':    [];
     'replay-restart':        [];
+    'update:watchlist-open': [v: boolean];
 }>();
 
 // Computed at component setup. The cutoff (10pm ET) is rare enough to justify
@@ -118,6 +120,13 @@ function navigate(direction: -1 | 1) {
                 @click="emit('update:show-mc', !settings.showMc)"
             >MC</button>
         </div>
+
+        <button
+            class="tog"
+            :class="{ on: watchlistOpen }"
+            title="Toggle watchlist column"
+            @click="emit('update:watchlist-open', !watchlistOpen)"
+        >Watch</button>
 
         <button
             class="tog replay-btn"
