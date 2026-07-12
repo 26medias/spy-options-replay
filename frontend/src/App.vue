@@ -47,22 +47,22 @@ onMounted(() => {
     if (settings.value.date > max) {
         settings.value = { ...settings.value, date: max };
     }
-    void explorer.loadSpy();
+    void explorer.loadUnderlying();
 });
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
 
 function setDate(v: string) {
     if (!v) return;
     settings.value = { ...settings.value, date: v };
-    void explorer.loadSpy();
+    void explorer.loadUnderlying();
 }
 function setSymbol(v: string) {
     if (!v) return;
     settings.value = { ...settings.value, symbol: v };
-    void explorer.loadSpy();
+    void explorer.loadUnderlying();
 }
 function setTimeframe(v: Timeframe) {
-    explorer.spyBars.value = [];
+    explorer.underlyingBars.value = [];
     explorer.entry.value = null;
     explorer.mc.value = null;
     settings.value = {
@@ -73,10 +73,10 @@ function setTimeframe(v: Timeframe) {
             ? { ...settings.value.replay, enabled: false }
             : settings.value.replay,
     };
-    void explorer.loadSpy();
+    void explorer.loadUnderlying();
 }
-function setShowSpy(v: boolean) {
-    settings.value = { ...settings.value, showSpy: v };
+function setShowPrice(v: boolean) {
+    settings.value = { ...settings.value, showPrice: v };
 }
 function setShowVolume(v: boolean) {
     settings.value = { ...settings.value, showVolume: v };
@@ -117,14 +117,14 @@ function onBeginReplayTrade(t: ContractType) {
             :error-msg="explorer.errorMsg.value"
             :playing="explorer.playing.value"
             :at-replay-end="explorer.atReplayEnd.value"
-            :can-play="explorer.spyBars.value.length > 0"
+            :can-play="explorer.underlyingBars.value.length > 0"
             :watchlist-open="watchlists.ui.value.columnOpen"
             @update:watchlist-open="watchlists.setColumnOpen"
             @clear-error="explorer.errorMsg.value = null"
             @update:date="setDate"
             @update:symbol="setSymbol"
             @update:timeframe="setTimeframe"
-            @update:show-spy="setShowSpy"
+            @update:show-price="setShowPrice"
             @update:show-volume="setShowVolume"
             @update:show-mc="setShowMc"
             @update:replay-enabled="setReplayEnabled"
@@ -135,7 +135,7 @@ function onBeginReplayTrade(t: ContractType) {
 
         <main class="main">
             <ChartStack
-                :spy-bars="explorer.visibleSpyBars.value"
+                :underlying-bars="explorer.visibleUnderlyingBars.value"
                 :entry="explorer.entry.value"
                 :selected-trade="explorer.selectedTrade.value"
                 :strike="explorer.strike.value"
@@ -143,7 +143,7 @@ function onBeginReplayTrade(t: ContractType) {
                 :entry-opt-price="explorer.entryOptPrice.value"
                 :mc="explorer.visibleMc.value"
                 :timeframe="settings.timeframe"
-                :show-spy="settings.showSpy"
+                :show-price="settings.showPrice"
                 :show-volume="settings.showVolume"
                 :show-mc="settings.showMc"
                 :can-select-entry="!settings.replay.enabled"

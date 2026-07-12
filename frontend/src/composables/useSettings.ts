@@ -17,7 +17,7 @@ export interface Settings {
     timeframe: Timeframe;
     ctype:     ContractType;
     /** Show the underlying candlestick pane. */
-    showSpy:   boolean;
+    showPrice:   boolean;
     /** Show the underlying volume histogram pane. */
     showVolume: boolean;
     /** Show the three MarketCycle line panes (fast/mid/slow). */
@@ -31,7 +31,7 @@ const DEFAULTS: Settings = {
     date:      todayISO(),
     timeframe: 'minute',
     ctype:     'call',
-    showSpy:   true,
+    showPrice:   true,
     showVolume: true,
     showMc:    true,
     replay:    { enabled: false, speedSec: 2.0 },

@@ -18,7 +18,7 @@ const emit = defineEmits<{
     'update:symbol':         [v: string];
     'update:date':           [v: string];
     'update:timeframe':      [v: Timeframe];
-    'update:show-spy':       [v: boolean];
+    'update:show-price':       [v: boolean];
     'update:show-volume':    [v: boolean];
     'update:show-mc':        [v: boolean];
     'update:replay-enabled': [v: boolean];
@@ -40,6 +40,9 @@ function setTimeframe(tf: Timeframe) {
 const canGoNext = computed(() => {
     return nextTradingDay(props.settings.date) <= maxDate.value;
 });
+
+// Daily mode always shows the last year, so the date input/nav are inert there.
+const dailyLocked = computed(() => props.settings.timeframe === 'daily');
 
 function navigate(direction: -1 | 1) {
     const target = direction === -1
@@ -68,7 +71,7 @@ function navigate(direction: -1 | 1) {
         <div class="datenav">
             <button
                 class="navbtn"
-                :disabled="loading"
+                :disabled="loading || dailyLocked"
                 title="Previous trading day"
                 @click="navigate(-1)"
             >◀</button>
@@ -77,11 +80,13 @@ function navigate(direction: -1 | 1) {
                 type="date"
                 :value="settings.date"
                 :max="maxDate"
+                :disabled="dailyLocked"
+                :title="dailyLocked ? 'Daily view shows the last year — date is set automatically' : ''"
                 @input="emit('update:date', ($event.target as HTMLInputElement).value)"
             />
             <button
                 class="navbtn"
-                :disabled="loading || !canGoNext"
+                :disabled="loading || !canGoNext || dailyLocked"
                 title="Next trading day"
                 @click="navigate(1)"
             >▶</button>
@@ -103,9 +108,9 @@ function navigate(direction: -1 | 1) {
         <div class="toggles">
             <button
                 class="tog"
-                :class="{ on: settings.showSpy }"
+                :class="{ on: settings.showPrice }"
                 title="Show/hide price pane"
-                @click="emit('update:show-spy', !settings.showSpy)"
+                @click="emit('update:show-price', !settings.showPrice)"
             >{{ settings.symbol }}</button>
             <button
                 class="tog"
@@ -213,6 +218,7 @@ function navigate(direction: -1 | 1) {
     outline: none;
 }
 .date:focus { border-color: var(--accent); }
+.date:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .toggles { display: flex; gap: 2px; }
 .tog {

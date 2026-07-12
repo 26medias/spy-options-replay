@@ -1,6 +1,6 @@
 import { computed, ref, watch, onScopeDispose } from 'vue';
 import {
-    fetchSpy,
+    fetchUnderlying,
     fetchExpiry,
     fetchStrikes,
     fetchOption,
@@ -10,13 +10,13 @@ import {
 } from './useApi';
 import { buildTicker } from '../lib/ticker';
 import { clipBarsToCursor, clipMcToCursor, tickReducer } from '../lib/replay';
-import { etFormat, etTimestamp } from '../lib/time';
+import { etFormat, etTimestamp, oneYearAgo, maxAvailableDate } from '../lib/time';
 import type { Settings } from './useSettings';
 
 export interface EntryPoint {
-    /** Bar index in spyBars */ idx: number;
+    /** Bar index in underlyingBars */ idx: number;
     /** Unix seconds */         tsSec: number;
-    /** SPY price used for strike discovery at entry */ spy: number;
+    /** Underlying price used for strike discovery at entry */ spy: number;
 }
 
 export interface TradeRecord {
@@ -41,12 +41,12 @@ export interface TradeRecord {
 
 let strikesSeq = 0;
 let optionSeq = 0;
-let spySeq = 0;
+let underlyingSeq = 0;
 let tradeSeq = 0;
 
 export function useExplorer(settings: () => Settings) {
-    // SPY chart state
-    const spyBars = ref<Bar[]>([]);
+    // Underlying chart state
+    const underlyingBars = ref<Bar[]>([]);
     const entry = ref<EntryPoint | null>(null);
     const mc = ref<McResponse | null>(null);
 
@@ -73,9 +73,9 @@ export function useExplorer(settings: () => Settings) {
     const errorMsg = ref<string | null>(null);
 
     /**
-     * Bumped each time `loadSpy` finishes a fresh fetch. ChartStack watches
+     * Bumped each time `loadUnderlying` finishes a fresh fetch. ChartStack watches
      * this to refit the time axis only on real data loads — replay ticks
-     * grow `spyBars` without bumping it, so the user's pan/zoom is preserved.
+     * grow `underlyingBars` without bumping it, so the user's pan/zoom is preserved.
      */
     const dataVersion = ref(0);
 
@@ -88,8 +88,8 @@ export function useExplorer(settings: () => Settings) {
         settings().replay.enabled ? cursorTs.value : null,
     );
 
-    const visibleSpyBars = computed<Bar[]>(() =>
-        clipBarsToCursor(spyBars.value, effectiveCursor.value),
+    const visibleUnderlyingBars = computed<Bar[]>(() =>
+        clipBarsToCursor(underlyingBars.value, effectiveCursor.value),
     );
     const visibleOptBars = computed<Bar[]>(() =>
         clipBarsToCursor(optBars.value, effectiveCursor.value),
@@ -99,7 +99,7 @@ export function useExplorer(settings: () => Settings) {
     );
     const currentReplayBar = computed<Bar | null>(() => {
         if (!settings().replay.enabled) return null;
-        const bars = visibleSpyBars.value;
+        const bars = visibleUnderlyingBars.value;
         return bars.length ? bars[bars.length - 1] : null;
     });
     const selectedTrade = computed<TradeRecord | null>(() =>
@@ -108,7 +108,7 @@ export function useExplorer(settings: () => Settings) {
 
     /**
      * The cursor value just before 9:30 ET on the trading day inferred
-     * from the first SPY bar. Null if `bars` is empty.
+     * from the first underlying bar. Null if `bars` is empty.
      */
     function preMarketSentinel(bars: Bar[]): number | null {
         if (!bars.length) return null;
@@ -120,8 +120,8 @@ export function useExplorer(settings: () => Settings) {
     /** Has the cursor reached the last available bar? */
     const atReplayEnd = computed<boolean>(() => {
         if (!settings().replay.enabled || cursorTs.value === null) return false;
-        if (!spyBars.value.length) return false;
-        return cursorTs.value >= spyBars.value[spyBars.value.length - 1].t;
+        if (!underlyingBars.value.length) return false;
+        return cursorTs.value >= underlyingBars.value[underlyingBars.value.length - 1].t;
     });
 
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -140,7 +140,7 @@ export function useExplorer(settings: () => Settings) {
         }
         const next = tickReducer(
             { cursorTs: cursorTs.value, playing: playing.value },
-            spyBars.value,
+            underlyingBars.value,
         );
         cursorTs.value = next.cursorTs;
         playing.value  = next.playing;
@@ -155,7 +155,7 @@ export function useExplorer(settings: () => Settings) {
 
     /** Rewind cursor to the pre-9:30 sentinel and pause. */
     function restart() {
-        cursorTs.value = preMarketSentinel(spyBars.value);
+        cursorTs.value = preMarketSentinel(underlyingBars.value);
         playing.value  = false;
         clearTimer();
     }
@@ -165,7 +165,7 @@ export function useExplorer(settings: () => Settings) {
         () => settings().replay.enabled,
         (en) => {
             if (en) {
-                cursorTs.value = preMarketSentinel(spyBars.value);
+                cursorTs.value = preMarketSentinel(underlyingBars.value);
                 playing.value  = false;
                 activeTradeId.value = null;
                 entry.value = null;
@@ -182,11 +182,11 @@ export function useExplorer(settings: () => Settings) {
         { immediate: true },
     );
 
-    // Watcher: spyBars changes (new day loaded). If replay is on, re-clamp
+    // Watcher: underlyingBars changes (new day loaded). If replay is on, re-clamp
     // the cursor so we always start the new day at pre-9:30.
-    watch(spyBars, () => {
+    watch(underlyingBars, () => {
         if (settings().replay.enabled) {
-            cursorTs.value = preMarketSentinel(spyBars.value);
+            cursorTs.value = preMarketSentinel(underlyingBars.value);
             playing.value  = false;
             clearTimer();
         }
@@ -234,8 +234,8 @@ export function useExplorer(settings: () => Settings) {
         return below[0] ?? [...ks].sort((a, b) => a - b)[0] ?? null;
     }
 
-    async function loadSpy() {
-        const seq = ++spySeq;
+    async function loadUnderlying() {
+        const seq = ++underlyingSeq;
         errorMsg.value = null;
         loading.value = true;
         entry.value = null;
@@ -244,30 +244,33 @@ export function useExplorer(settings: () => Settings) {
         resetEntryDownstream();
         try {
             const s = settings();
-            const bars = await fetchSpy(s.symbol, s.date, s.timeframe);
-            if (seq !== spySeq) return;          // stale; abandon
-            spyBars.value = bars;
+            // Daily shows a fixed 1-year window ending at the latest available date,
+            // independent of the (read-only) date input; minute uses the selected day.
+            const chartDate = s.timeframe === 'daily' ? oneYearAgo(maxAvailableDate()) : s.date;
+            const bars = await fetchUnderlying(s.symbol, chartDate, s.timeframe);
+            if (seq !== underlyingSeq) return;          // stale; abandon
+            underlyingBars.value = bars;
             dataVersion.value++;
             if (!bars.length) errorMsg.value = `No data for ${s.symbol} on this date.`;
             // MC is auxiliary: fire-and-handle independently. Failure
-            // does not surface in errorMsg or affect spyBars rendering.
-            void fetchMarketcycle(s.symbol, s.date, s.timeframe)
-                .then((data) => { if (seq === spySeq) mc.value = data; })
+            // does not surface in errorMsg or affect underlyingBars rendering.
+            void fetchMarketcycle(s.symbol, chartDate, s.timeframe)
+                .then((data) => { if (seq === underlyingSeq) mc.value = data; })
                 .catch((e) => {
                     console.warn('[useExplorer] marketcycle fetch failed:', e);
-                    if (seq === spySeq) mc.value = null;
+                    if (seq === underlyingSeq) mc.value = null;
                 });
         } catch (e) {
-            if (seq !== spySeq) return;          // don't surface stale errors
+            if (seq !== underlyingSeq) return;          // don't surface stale errors
             errorMsg.value = e instanceof Error ? e.message : 'Unknown error';
         } finally {
-            if (seq === spySeq) loading.value = false;
+            if (seq === underlyingSeq) loading.value = false;
         }
     }
 
     function selectEntry(barIdx: number) {
         if (settings().replay.enabled) return;
-        const bar = spyBars.value[barIdx];
+        const bar = underlyingBars.value[barIdx];
         if (!bar) return;
         entry.value = {
             idx: barIdx,
@@ -283,7 +286,7 @@ export function useExplorer(settings: () => Settings) {
         if (!settings().replay.enabled || activeTradeId.value !== null) return;
         const bar = currentReplayBar.value;
         if (!bar) return;
-        const idx = spyBars.value.findIndex((b) => b.t === bar.t);
+        const idx = underlyingBars.value.findIndex((b) => b.t === bar.t);
         if (idx < 0) return;
 
         playing.value = false;
@@ -316,10 +319,13 @@ export function useExplorer(settings: () => Settings) {
         errorMsg.value = null;
         try {
             const s = settings();
-            const exp = await fetchExpiry(s.symbol, s.date, s.timeframe);
+            // Anchor the option analysis on the clicked candle's date. In minute mode
+            // this equals the selected day; in daily it's the specific day you clicked.
+            const anchorDate = etFormat(entry.value.tsSec, 'daily');
+            const exp = await fetchExpiry(s.symbol, anchorDate, s.timeframe);
             if (seq !== strikesSeq) return;          // stale; abandon
             expiry.value = exp;
-            const ks = await fetchStrikes(s.symbol, s.date, exp, entry.value.spy, ctype.value);
+            const ks = await fetchStrikes(s.symbol, anchorDate, exp, entry.value.spy, ctype.value);
             if (seq !== strikesSeq) return;          // stale; abandon
             strikes.value = ks;
             if (s.replay.enabled && entry.value && ks.length) {
@@ -346,7 +352,8 @@ export function useExplorer(settings: () => Settings) {
         errorMsg.value = null;
         try {
             const s = settings();
-            const data = await fetchOption(ticker.value, s.date, s.timeframe);
+            const anchorDate = etFormat(entry.value.tsSec, 'daily');
+            const data = await fetchOption(ticker.value, anchorDate, s.timeframe);
             if (seq !== optionSeq) return;           // stale; abandon
             optBars.value = data.bars;
             if (!optBars.value.length) {
@@ -451,8 +458,8 @@ export function useExplorer(settings: () => Settings) {
     }
 
     return {
-        spyBars, entry, mc,
-        visibleSpyBars, visibleOptBars, visibleMc,
+        underlyingBars, entry, mc,
+        visibleUnderlyingBars, visibleOptBars, visibleMc,
         currentReplayBar, selectedTrade,
         ctype, expiry, strikes, strike, ticker, optBars, entryOptPrice,
         trades, activeTradeId, selectedTradeId,
@@ -461,7 +468,7 @@ export function useExplorer(settings: () => Settings) {
         loading, errorMsg,
         dataVersion,
         playing, cursorTs, atReplayEnd,
-        loadSpy, selectEntry, beginReplayTrade, setType, selectStrike,
+        loadUnderlying, selectEntry, beginReplayTrade, setType, selectStrike,
         confirmReplayTrade, closeReplayTrade, clearTrades, selectTrade, setHoverPrice,
         restart, clearEntry,
     };

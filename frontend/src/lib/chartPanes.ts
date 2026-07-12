@@ -1,5 +1,5 @@
 export interface ChartPaneVisibility {
-	showSpy:    boolean;
+	showPrice:    boolean;
 	showVolume: boolean;
 	showMc:     boolean;
 	showOption: boolean;
@@ -17,7 +17,7 @@ export interface ChartPaneLayout {
 export function chartPaneLayout(visibility: ChartPaneVisibility): ChartPaneLayout {
 	let nextPane = 0;
 
-	const spy    = visibility.showSpy    ? nextPane++ : null;
+	const spy    = visibility.showPrice    ? nextPane++ : null;
 	const volume = visibility.showVolume ? nextPane++ : null;
 	const mcFast = visibility.showMc     ? nextPane++ : null;
 	const mcMid  = visibility.showMc     ? nextPane++ : null;

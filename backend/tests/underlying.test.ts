@@ -6,7 +6,7 @@ const SAMPLE_BARS = [
     { t: 1774324800000, o: 651.32, h: 657.03, l: 649.88, c: 653.18, v:  96457478 },
 ];
 
-describe('/spy', () => {
+describe('/underlying', () => {
     beforeEach(() => {
         process.env.MASSIVE_API_KEY = 'test-key';
         vi.restoreAllMocks();
@@ -17,7 +17,7 @@ describe('/spy', () => {
             new Response(JSON.stringify({ results: SAMPLE_BARS }), { status: 200 }),
         );
 
-        const r = await app.request('/spy?date=2026-03-23&timeframe=daily');
+        const r = await app.request('/underlying?date=2026-03-23&timeframe=daily');
         expect(r.status).toBe(200);
         expect(await r.json()).toEqual(SAMPLE_BARS);
 
@@ -31,7 +31,7 @@ describe('/spy', () => {
             new Response(JSON.stringify({ results: SAMPLE_BARS }), { status: 200 }),
         );
 
-        const r = await app.request('/spy?date=2026-03-23&timeframe=minute');
+        const r = await app.request('/underlying?date=2026-03-23&timeframe=minute');
         expect(r.status).toBe(200);
         expect((await r.json()) as unknown[]).toHaveLength(2);
 
@@ -43,7 +43,7 @@ describe('/spy', () => {
             new Response(JSON.stringify({}), { status: 200 }),
         );
 
-        const r = await app.request('/spy?date=2026-03-23&timeframe=daily');
+        const r = await app.request('/underlying?date=2026-03-23&timeframe=daily');
         expect(r.status).toBe(200);
         expect(await r.json()).toEqual([]);
     });
@@ -53,7 +53,7 @@ describe('/spy', () => {
             new Response(JSON.stringify({ results: SAMPLE_BARS }), { status: 200 }),
         );
 
-        const r = await app.request('/spy?date=2026-03-23&timeframe=daily&symbol=QQQ');
+        const r = await app.request('/underlying?date=2026-03-23&timeframe=daily&symbol=QQQ');
         expect(r.status).toBe(200);
 
         const url = fetchSpy.mock.calls[0][0] as string;

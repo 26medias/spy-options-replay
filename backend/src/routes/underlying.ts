@@ -1,9 +1,9 @@
 import { Hono } from 'hono';
 import { massive, todayISO, type Bar } from '../massive.js';
 
-export const spy = new Hono();
+export const underlying = new Hono();
 
-spy.get('/', async (c) => {
+underlying.get('/', async (c) => {
     const date = c.req.query('date');
     const timeframe = c.req.query('timeframe') ?? 'daily';
     const symbol = c.req.query('symbol') ?? 'SPY';

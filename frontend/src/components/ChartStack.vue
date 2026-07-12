@@ -50,7 +50,7 @@ function gradientColor(v: number): string {
 }
 
 const props = defineProps<{
-    spyBars: Bar[];
+    underlyingBars: Bar[];
     entry: EntryPoint | null;
     selectedTrade: TradeRecord | null;
     strike: number | null;
@@ -58,7 +58,7 @@ const props = defineProps<{
     entryOptPrice: number | null;
     mc: McResponse | null;
     timeframe: 'minute' | 'daily';
-    showSpy:    boolean;
+    showPrice:    boolean;
     showVolume: boolean;
     showMc:     boolean;
     canSelectEntry: boolean;
@@ -98,18 +98,18 @@ let volSeries:    ISeriesApi<'Histogram'> | null = null;
 
 function timeToBarIdx(t: Time): number {
     const tsSec = typeof t === 'number' ? t : 0;
-    return props.spyBars.findIndex((b) => Math.floor(b.t / 1000) === tsSec);
+    return props.underlyingBars.findIndex((b) => Math.floor(b.t / 1000) === tsSec);
 }
 
 /** Trading day (YYYY-MM-DD ET) inferred from the first SPY bar. */
 function tradingDay(): string | null {
-    if (!props.spyBars.length) return null;
-    return etFormat(Math.floor(props.spyBars[0].t / 1000), 'daily');
+    if (!props.underlyingBars.length) return null;
+    return etFormat(Math.floor(props.underlyingBars[0].t / 1000), 'daily');
 }
 
 function currentPaneLayout() {
     return chartPaneLayout({
-        showSpy:    props.showSpy,
+        showPrice:    props.showPrice,
         showVolume: props.showVolume,
         showMc:     props.showMc,
         showOption: props.optBars.length > 0,
@@ -204,7 +204,7 @@ function mountVolumeSeries() {
 
 function applyVolumeData() {
     if (!volSeries) return;
-    const data: HistogramData[] = props.spyBars.map((b) => ({
+    const data: HistogramData[] = props.underlyingBars.map((b) => ({
         time:  Math.floor(b.t / 1000) as UTCTimestamp,
         value: b.v,
         color: b.c >= b.o ? 'rgba(34,197,94,0.5)' : 'rgba(239,68,68,0.5)',
@@ -239,7 +239,7 @@ function makeChart() {
         autoSize: true,
     });
 
-    if (props.showSpy)    mountSpySeries();
+    if (props.showPrice)    mountSpySeries();
     if (props.showVolume) mountVolumeSeries();
     if (props.showMc)     mountMcSeries();
 
@@ -312,14 +312,14 @@ function rebuildChart(preserveVisibleRange = true) {
     }
 }
 
-// Tracks the last `dataVersion` we've fit-to. Bumped only by `loadSpy`, so
-// replay ticks (which grow `spyBars` without changing dataVersion) reuse
+// Tracks the last `dataVersion` we've fit-to. Bumped only by `loadUnderlying`, so
+// replay ticks (which grow `underlyingBars` without changing dataVersion) reuse
 // the user's current pan/zoom; a fresh load triggers exactly one refit.
 let lastFitVersion = -1;
 
 function applySpyData() {
     if (!spySeries) return;
-    const data: CandlestickData[] = props.spyBars.map((b) => ({
+    const data: CandlestickData[] = props.underlyingBars.map((b) => ({
         time: Math.floor(b.t / 1000) as UTCTimestamp,
         open: b.o, high: b.h, low: b.l, close: b.c,
     }));
@@ -500,7 +500,7 @@ function applyOptData() {
 
 /**
  * Project an HTF series of {t, v} points onto the displayed chart bars
- * (`props.spyBars`) as a step function: each chart-bar timestamp inherits
+ * (`props.underlyingBars`) as a step function: each chart-bar timestamp inherits
  * the most-recent HTF entry with t_k <= t.
  *
  * Returns LineData with per-point `color` set to the gradient for that v.
@@ -508,10 +508,10 @@ function applyOptData() {
  * entry before the first chart bar (backend handles this).
  */
 function projectStepwise(pts: { t: number; v: number }[]): LineData[] {
-    if (!pts.length || !props.spyBars.length) return [];
+    if (!pts.length || !props.underlyingBars.length) return [];
     const out: LineData[] = [];
     let cur = -1;
-    for (const bar of props.spyBars) {
+    for (const bar of props.underlyingBars) {
         // Advance cur to the latest pts index with pts[cur].t <= bar.t
         while (cur + 1 < pts.length && pts[cur + 1].t <= bar.t) cur++;
         if (cur < 0) continue; // no HTF value yet for this chart bar
@@ -566,7 +566,7 @@ onBeforeUnmount(() => {
     tradeExitLineX.value = null;
 });
 
-watch(() => props.spyBars,        () => { applySpyData(); applyMarkers(); applySpyPriceLines(); applyTradePriceLines(); applyMc(); applyVolumeData(); updateOverlayLines(); }, { deep: false });
+watch(() => props.underlyingBars,        () => { applySpyData(); applyMarkers(); applySpyPriceLines(); applyTradePriceLines(); applyMc(); applyVolumeData(); updateOverlayLines(); }, { deep: false });
 watch(() => props.entry,          () => { applyMarkers(); applySpyPriceLines(); updateOverlayLines(); }, { deep: true });
 watch(() => props.selectedTrade,  () => { applyMarkers(); applyTradePriceLines(); updateOverlayLines(); }, { deep: true });
 watch(() => props.strike,         applySpyPriceLines);
@@ -574,7 +574,7 @@ watch(() => props.optBars,        applyOptData, { deep: false });
 watch(() => props.entryOptPrice,  applyOptData);
 watch(() => props.mc, applyMc, { deep: false });
 
-watch(() => props.showSpy, () => {
+watch(() => props.showPrice, () => {
     if (!chart) return;
     rebuildChart();
 });

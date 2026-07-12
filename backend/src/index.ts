@@ -4,7 +4,7 @@ import { cors } from 'hono/cors';
 import { serve } from '@hono/node-server';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import { spy } from './routes/spy.js';
+import { underlying } from './routes/underlying.js';
 import { expiry } from './routes/expiry.js';
 import { strikes } from './routes/strikes.js';
 import { option } from './routes/option.js';
@@ -21,7 +21,7 @@ app.use('*', cors({
 }));
 
 app.get('/', (c) => c.text('findata-api ok'));
-app.route('/spy', spy);
+app.route('/underlying', underlying);
 app.route('/expiry', expiry);
 app.route('/strikes', strikes);
 app.route('/option', option);

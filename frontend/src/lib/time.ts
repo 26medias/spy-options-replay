@@ -88,6 +88,18 @@ export function maxAvailableDate(): string {
     return previousTradingDay(today);        // Sat/Sun → last Friday
 }
 
+/** YYYY-MM-DD one calendar year before `dateStr` (defaults to today). */
+export function oneYearAgo(dateStr: string = todayISO()): string {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    // Pin to noon UTC so the subtraction isn't affected by DST/midnight edges.
+    const dt = new Date(Date.UTC(y - 1, m - 1, d, 12, 0, 0));
+    return [
+        dt.getUTCFullYear(),
+        String(dt.getUTCMonth() + 1).padStart(2, '0'),
+        String(dt.getUTCDate()).padStart(2, '0'),
+    ].join('-');
+}
+
 /**
  * Returns the Unix-second timestamp for HH:MM ET on the given YYYY-MM-DD.
  * Handles DST automatically by inferring the offset from Intl.

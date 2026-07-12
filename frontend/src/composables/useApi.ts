@@ -18,8 +18,8 @@ async function get<T>(path: string): Promise<T> {
     return body as T;
 }
 
-export function fetchSpy(symbol: string, date: string, timeframe: 'minute' | 'daily'): Promise<Bar[]> {
-    return get<Bar[]>(`/spy?date=${date}&timeframe=${timeframe}&symbol=${symbol}`);
+export function fetchUnderlying(symbol: string, date: string, timeframe: 'minute' | 'daily'): Promise<Bar[]> {
+    return get<Bar[]>(`/underlying?date=${date}&timeframe=${timeframe}&symbol=${symbol}`);
 }
 
 export function fetchExpiry(symbol: string, date: string, timeframe: 'minute' | 'daily'): Promise<string> {
