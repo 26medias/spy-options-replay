@@ -126,3 +126,9 @@ dist
 .yarn/build-state.yml
 .yarn/install-state.gz
 .pnp.*
+
+# Tauri sidecar build artifacts (produced by scripts/build-sidecar.sh)
+src-tauri/binaries/
+src-tauri/resources/
+src-tauri/target/
+src-tauri/gen/
