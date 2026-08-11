@@ -1,10 +1,13 @@
-const BASE = import.meta.env.VITE_API_BASE ?? 'http://localhost:3000';
+import { apiBase } from './useDesktop';
 
 export type Bar = { t: number; o: number; h: number; l: number; c: number; v: number };
 export type OptionResponse = { bars: Bar[]; expiry: string };
 
 async function get<T>(path: string): Promise<T> {
-    const r = await fetch(`${BASE}${path}`);
+    // Resolved per request: the sidecar port is ephemeral and changes on every
+    // respawn, so this must not be captured once at module load.
+    const base = await apiBase();
+    const r = await fetch(`${base}${path}`);
     let body: unknown;
     try {
         body = await r.json();
@@ -70,35 +73,11 @@ export type NormalizedQuote = {
 export type MarketStatus = { market: string; earlyHours: boolean; afterHours: boolean; serverTime: string };
 export type QuotesResponse = MarketStatus & { quotes: NormalizedQuote[] };
 
-export type Watchlist = { id: string; name: string; symbols: string[] };
-export type WatchlistsResponse = { persistent: boolean; watchlists: Watchlist[] };
+export type { Watchlist } from './useDesktop';
 
 export function fetchQuotes(symbols: string[]): Promise<QuotesResponse> {
     return get<QuotesResponse>(`/quotes?symbols=${encodeURIComponent(symbols.join(','))}`);
 }
-
-// GET /watchlists resolves for 200 (read .persistent); a 503 rejects (caller treats
-// as "persistence configured but unavailable" — do NOT fall back to localStorage).
-export function fetchWatchlists(): Promise<WatchlistsResponse> {
-    return get<WatchlistsResponse>('/watchlists');
-}
-
-async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const r = await fetch(`${BASE}${path}`, {
-        method,
-        headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-    let data: unknown = null;
-    try { data = await r.json(); } catch { /* 204 / empty */ }
-    if (!r.ok) throw new Error((data as { message?: string })?.message ?? `HTTP ${r.status}`);
-    return data as T;
-}
-
-export const createWatchlist = (name: string) => send<Watchlist>('POST', '/watchlists', { name });
-export const updateWatchlist = (id: string, patch: { name?: string; symbols?: string[] }) =>
-    send<Watchlist>('PATCH', `/watchlists/${id}`, patch);
-export const deleteWatchlist = (id: string) => send<void>('DELETE', `/watchlists/${id}`);
 
 export type NewsArticle = {
     id: string;
