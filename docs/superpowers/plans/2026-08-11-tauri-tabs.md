@@ -19,8 +19,88 @@
 - **Never modify** `backend/src/lib/marketcycle.ts` or `backend/tests/fixtures/mc-golden.json`. They are a pinned numerical-equivalence gate.
 - **App identifier:** `com.kaihive.findata`. Data dir `~/.local/share/com.kaihive.findata/`, config dir `~/.config/com.kaihive.findata/`.
 - **Target triple:** `x86_64-unknown-linux-gnu`. Verify with `rustc -Vv | grep host` before naming sidecar binaries.
-- **`vue-tsc -b` emits `.js` twins into `frontend/src/`.** They are gitignored but shadow the `.ts` sources in Vite and vitest. After any `vue-tsc -b` or `npm run build`, run `find frontend/src -name '*.js' -delete`.
+- **`vue-tsc -b` emits `.js` twins that shadow their `.ts` sources.** They are gitignored, but Vite resolves `vite.config.js` *before* `vite.config.ts`, and Vite/Vitest resolve `src/**/*.js` before the matching `.ts`. A stale twin makes your edit silently inert. `frontend/vite.config.js` and `frontend/vite.config.d.ts` exist on disk right now — Task 0 deletes them. After any `vue-tsc -b` or `npm run build`, run:
+
+  ```bash
+  find frontend/src -name '*.js' -delete && rm -f frontend/vite.config.js frontend/vite.config.d.ts
+  ```
+
+- **`./scripts/build-sidecar.sh` must have run before any `cargo` command** from Task 3 onward. `tauri_build::build()` copies `externalBin` entries next to the target binary and errors at build time when one is missing, and `src-tauri/binaries/` is gitignored.
+- **The sidecar binary is named `findata-node`, never `node`.** tauri-bundler copies `externalBin` entries into the `.deb`'s `/usr/bin/`; naming it `node` would install a ~110 MB `/usr/bin/node` shadowing the user's nvm-managed node for every other program.
+- **`psql` is NOT installed on this machine.** Postgres is reachable only as `docker exec dev-postgres psql -U app -d stock`. Task 15 depends on this.
 - **Do not run `git commit` beyond the commit steps written in this plan.** Each task ends with exactly one commit.
+
+---
+
+### Task 0: Test-environment prerequisites
+
+Without this, four of the five new test files cannot run and three config edits are silently discarded. It is separated out because every later verification step depends on it.
+
+**Files:**
+- Delete: `frontend/vite.config.js`, `frontend/vite.config.d.ts`
+- Modify: `frontend/vite.config.ts`
+- Modify: `frontend/package.json`
+
+**Interfaces:**
+- Consumes: nothing.
+- Produces: a frontend test environment providing `localStorage` and `crypto.randomUUID`, and a `vite.config.ts` that is actually the config Vite loads.
+
+- [ ] **Step 1: Delete the stale config twins**
+
+```bash
+cd /home/julien/Projects/Fin/spy-options-replay
+rm -f frontend/vite.config.js frontend/vite.config.d.ts
+ls frontend/vite.config.*
+```
+
+Expected: only `vite.config.ts` remains. These are gitignored `vue-tsc -b` output with content identical to the `.ts`, and Vite's `DEFAULT_CONFIG_FILES` order puts `vite.config.js` first — so while they exist, every edit to `vite.config.ts` does nothing.
+
+- [ ] **Step 2: Add a DOM test environment**
+
+```bash
+cd frontend && npm install --save-dev jsdom@^25.0.0
+```
+
+`vite.config.ts` currently pins `test.environment: 'node'`, and Node 24 exposes `localStorage` only behind `--experimental-webstorage`. The new `useDesktop` and `useTabs` suites are localStorage-backed and also need `crypto.randomUUID`.
+
+- [ ] **Step 3: Switch the test environment**
+
+In `frontend/vite.config.ts`, replace the `test` block:
+
+```ts
+	test: {
+		// jsdom, not node: useDesktop's browser-fallback store and useTabs are
+		// localStorage-backed, and Node does not expose localStorage.
+		environment: 'jsdom',
+		include: ['src/**/*.test.ts'],
+	},
+```
+
+- [ ] **Step 4: Verify the existing suites still pass under jsdom**
+
+Run: `cd frontend && npx vitest run`
+Expected: PASS — `chartPanes`, `replay`, `time`, `watchlistQuote`, 44 tests. They are pure-TS and environment-agnostic; this confirms the switch broke nothing.
+
+Then confirm `localStorage` and `crypto.randomUUID` are actually available:
+
+```bash
+cd frontend && npx vitest run --environment jsdom --reporter=basic 2>&1 | tail -3
+node -e "console.log('node localStorage:', typeof localStorage)"
+```
+
+Expected: suites pass; the bare-node check prints `undefined`, which is why Step 2 exists.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add frontend/vite.config.ts frontend/package.json frontend/package-lock.json
+git commit -m "test(frontend): jsdom environment; drop the stale vite config twins
+
+vite.config.js and vite.config.d.ts are gitignored vue-tsc -b output, but
+Vite resolves .js before .ts, so every edit to vite.config.ts was inert while
+they existed. The upcoming useDesktop/useTabs suites need localStorage and
+crypto.randomUUID, which the node environment does not provide."
+```
 
 ---
 
@@ -29,8 +109,10 @@
 Strips the Cloud Functions entrypoint and all Postgres coupling, binds loopback only, and adds the `PORT=0` → stdout port handshake plus parent-death self-termination.
 
 **Files:**
-- Modify: `backend/src/index.ts` (rewrite — currently 68 lines)
-- Modify: `backend/package.json:6-8,17-28`
+- Create: `backend/src/app.ts`
+- Modify: `backend/src/index.ts` (becomes the server entry only)
+- Modify: `backend/package.json:6-8,10-16,17-28`
+- Modify: every `backend/tests/*.test.ts` import of `../src/index.js`
 - Delete: `backend/src/lib/db.ts`
 - Delete: `backend/src/routes/watchlists.ts`
 - Delete: `backend/tests/watchlists.test.ts`
@@ -38,7 +120,9 @@ Strips the Cloud Functions entrypoint and all Postgres coupling, binds loopback 
 
 **Interfaces:**
 - Consumes: nothing.
-- Produces: `export const app: Hono` (unchanged); a process that on start prints exactly `FINDATA_PORT=<n>\n` to stdout; env contract `PORT` (default `0`), `MASSIVE_API_KEY`, `FINDATA_PARENT_PID` (optional).
+- Produces: `backend/src/app.ts` exporting `app: Hono` (importable with no side effects); `backend/src/index.ts` as the executable entry that prints exactly `FINDATA_PORT=<n>\n` to stdout on start; env contract `PORT` (default `0`), `MASSIVE_API_KEY`, `FINDATA_PARENT_PID` (optional).
+
+**Why the split:** the spec removes the `isMain` guard so the sidecar always serves. But seven existing suites (`underlying`, `option`, `strikes`, `expiry`, `quotes`, `news`, `marketcycle-route`) do `import { app } from '../src/index.js'`. With `serve()` at module scope, importing the module in a test binds a real socket, prints `FINDATA_PORT=` into the test output, and leaves a live handle that keeps the vitest worker from exiting. Separating the Hono app from the listener keeps both properties.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -46,7 +130,7 @@ Create `backend/tests/sidecar-app.test.ts`:
 
 ```ts
 import { describe, it, expect } from 'vitest';
-import { app } from '../src/index.js';
+import { app } from '../src/app.js';
 
 describe('sidecar app shape', () => {
     it('no longer serves /watchlists', async () => {
@@ -72,16 +156,15 @@ describe('sidecar app shape', () => {
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `cd backend && npx vitest run tests/sidecar-app.test.ts`
-Expected: FAIL — `/watchlists` returns 200 (route still mounted), and the CORS assertion fails because the current middleware echoes `*`.
+Expected: FAIL — `Cannot find module '../src/app.js'`.
 
-- [ ] **Step 3: Rewrite `backend/src/index.ts`**
+- [ ] **Step 3: Create `backend/src/app.ts`**
 
-Replace the whole file:
+The Hono app, importable with no side effects:
 
 ```ts
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { serve } from '@hono/node-server';
 
 import { underlying } from './routes/underlying.js';
 import { expiry } from './routes/expiry.js';
@@ -109,6 +192,15 @@ app.route('/option', option);
 app.route('/marketcycle', marketcycle);
 app.route('/news', news);
 app.route('/quotes', quotes);
+```
+
+Note what is gone: `import 'dotenv/config'` (it reads `.env` from `process.cwd()`, which is `$HOME` for a `.desktop` launch — Rust injects the env instead, and **it also breaks the ESM bundle**: dotenv is CJS and does a dynamic `require('fs')`, which fails at runtime with `Dynamic require of "fs" is not supported`), the `handler()` Cloud Functions adapter, the `isMain` guard, the `watchlists` route, and the `closePool` SIGTERM hook.
+
+- [ ] **Step 4: Rewrite `backend/src/index.ts` as the server entry**
+
+```ts
+import { serve } from '@hono/node-server';
+import { app } from './app.js';
 
 // PORT=0 lets the OS choose a free port, which Rust reads off the line below.
 // Rust picking the port itself would be a TOCTOU race: bind, close, spawn, and
@@ -132,18 +224,25 @@ if (ppid > 0) {
 }
 ```
 
-Note what is gone: `import 'dotenv/config'` (it reads `.env` from `process.cwd()`, which is `$HOME` for a `.desktop` launch — Rust injects the env instead), the `handler()` Cloud Functions adapter, the `isMain` guard (the sidecar always serves), the `watchlists` route, and the `closePool` SIGTERM hook.
+- [ ] **Step 5: Repoint the existing suites at `app.ts`**
 
-- [ ] **Step 4: Delete the Postgres surface**
+```bash
+cd backend && sed -i "s#from '../src/index.js'#from '../src/app.js'#" tests/*.test.ts
+grep -rn "src/index.js" tests/ || echo "no stale imports"
+```
+
+Expected: `no stale imports`. Seven files change.
+
+- [ ] **Step 6: Delete the Postgres surface**
 
 ```bash
 cd /home/julien/Projects/Fin/spy-options-replay
 rm backend/src/lib/db.ts backend/src/routes/watchlists.ts backend/tests/watchlists.test.ts
 ```
 
-- [ ] **Step 5: Update `backend/package.json`**
+- [ ] **Step 7: Update `backend/package.json`**
 
-Remove `"main"`, remove `"gcp-build"`, set `engines.node` to `24`, and drop `pg` / `@types/pg`:
+Remove `"main"` and `"gcp-build"`, widen `engines.node` to `>=22` (the environment is Node 24), drop `pg` / `@types/pg` / `dotenv`, and give `dev` an explicit `--env-file` so `./local.sh --browser` still gets `MASSIVE_API_KEY` now that `dotenv/config` is gone:
 
 ```json
 {
@@ -155,7 +254,7 @@ Remove `"main"`, remove `"gcp-build"`, set `engines.node` to `24`, and drop `pg`
     "node": ">=22"
   },
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "tsx watch --env-file=.env src/index.ts",
     "build": "tsc",
     "test": "vitest run",
     "test:watch": "vitest"
@@ -175,12 +274,14 @@ Remove `"main"`, remove `"gcp-build"`, set `engines.node` to `24`, and drop `pg`
 
 Then run `cd backend && npm install` to prune the lockfile.
 
-- [ ] **Step 6: Run tests to verify they pass**
+- [ ] **Step 8: Run tests to verify they pass**
 
 Run: `cd backend && npm test`
-Expected: PASS. `sidecar-app.test.ts` 3/3, and every pre-existing suite still green (`marketcycle`, `marketcycle-route`, `spy`, `option`, `strikes`, `expiry`, `quotes`, `news`) minus the deleted `watchlists.test.ts`.
+Expected: PASS. `sidecar-app.test.ts` 3/3, and every pre-existing suite still green (`marketcycle`, `marketcycle-route`, `underlying`, `option`, `strikes`, `expiry`, `quotes`, `news`) minus the deleted `watchlists.test.ts`.
 
-- [ ] **Step 7: Verify the handshake by hand**
+Critically, the run must exit cleanly. If you see `FINDATA_PORT=` in the test output or "something prevents the main process from exiting", the app/entry split did not take and a suite is still importing `src/index.js`.
+
+- [ ] **Step 9: Verify the handshake by hand**
 
 Run: `cd backend && npm run build && node dist/index.js`
 Expected: prints `FINDATA_PORT=<some ephemeral port>`. Confirm loopback-only binding in a second shell:
@@ -191,7 +292,9 @@ ss -tlnp | grep <that port>
 
 Expected: the Local Address column shows `127.0.0.1:<port>`, **not** `0.0.0.0:<port>`. Then `curl http://127.0.0.1:<port>/` returns `findata-api ok`. Ctrl-C to stop.
 
-- [ ] **Step 8: Commit**
+(This exact shape was validated empirically before the plan was written: bundle boots, prints `FINDATA_PORT=33071`, `ss` confirms `127.0.0.1` binding, `/` returns `findata-api ok`, and a request carrying `Origin: tauri://localhost` comes back with a matching `access-control-allow-origin`.)
+
+- [ ] **Step 10: Commit**
 
 ```bash
 git add backend/ && git commit -m "refactor(backend): stateless loopback sidecar
@@ -216,7 +319,7 @@ Produces the two artifacts Tauri ships: a single ESM bundle and a copy of the st
 
 **Interfaces:**
 - Consumes: Task 1's `backend/src/index.ts`.
-- Produces: `src-tauri/resources/api.mjs` (self-contained ESM bundle) and `src-tauri/binaries/node-x86_64-unknown-linux-gnu` (executable). Task 7 spawns these.
+- Produces: `src-tauri/resources/api.mjs` (self-contained ESM bundle) and `src-tauri/binaries/findata-node-x86_64-unknown-linux-gnu` (executable). Task 7 spawns these.
 
 - [ ] **Step 1: Add esbuild**
 
@@ -231,16 +334,26 @@ Create `scripts/build-sidecar.sh`:
 ```bash
 #!/usr/bin/env bash
 # Build the two artifacts Tauri bundles as the sidecar:
-#   src-tauri/resources/api.mjs                    — self-contained ESM bundle
-#   src-tauri/binaries/node-<target-triple>        — stock node, renamed
+#   src-tauri/resources/api.mjs                        — self-contained ESM bundle
+#   src-tauri/binaries/findata-node-<target-triple>    — stock node, renamed
 #
 # We ship stock node rather than a Node SEA binary: SEA's injected entry must be
 # CommonJS, and this backend is ESM. Disk cost is identical (a SEA *is* a copy of
 # node) and dev and release then run byte-identical code.
+#
+# The binary is `findata-node`, NOT `node`: tauri-bundler copies externalBin
+# entries into the .deb's /usr/bin/, so `node` would install a ~110MB /usr/bin/node
+# shadowing the user's nvm node for every other program on the system.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TRIPLE="$(rustc -Vv | awk '/^host: / { print $2 }')"
+NODE_BIN="$(command -v node)"
+
+# A Volta/asdf shim is a shell script, not an ELF — copying it produces a sidecar
+# that cannot run outside the user's shell environment.
+file -b "$(readlink -f "$NODE_BIN")" | grep -q ELF \
+    || { echo "ERROR: $NODE_BIN is not a real ELF binary (shim?)" >&2; exit 1; }
 
 mkdir -p "$ROOT/src-tauri/resources" "$ROOT/src-tauri/binaries"
 
@@ -250,14 +363,17 @@ echo "==> bundling backend -> resources/api.mjs"
     --platform=node \
     --format=esm \
     --target=node22 \
+    --banner:js="import{createRequire}from'node:module';const require=createRequire(import.meta.url);" \
     --outfile="$ROOT/src-tauri/resources/api.mjs"
 
-echo "==> vendoring node -> binaries/node-$TRIPLE"
-cp "$(command -v node)" "$ROOT/src-tauri/binaries/node-$TRIPLE"
-chmod +x "$ROOT/src-tauri/binaries/node-$TRIPLE"
+echo "==> vendoring node -> binaries/findata-node-$TRIPLE"
+cp "$(readlink -f "$NODE_BIN")" "$ROOT/src-tauri/binaries/findata-node-$TRIPLE"
+chmod +x "$ROOT/src-tauri/binaries/findata-node-$TRIPLE"
 
 echo "done: triple=$TRIPLE bundle=$(du -h "$ROOT/src-tauri/resources/api.mjs" | cut -f1)"
 ```
+
+The `--banner:js` line is insurance: `--format=esm` turns any bundled dependency's dynamic `require()` into a runtime `Dynamic require of "x" is not supported` throw. This was observed for real — bundling with `dotenv` still present fails exactly that way on `require('fs')`. `hono` and `@hono/node-server` are ESM-published so the banner should be unnecessary, but it costs one line and converts a runtime crash into working code.
 
 Then `chmod +x scripts/build-sidecar.sh`.
 
@@ -272,7 +388,10 @@ Append to `.gitignore`:
 src-tauri/binaries/
 src-tauri/resources/
 src-tauri/target/
+src-tauri/gen/
 ```
+
+`src-tauri/gen/` holds `tauri_build::build()`'s generated schemas; without this line, `git add src-tauri/` in Task 3 commits generated files.
 
 - [ ] **Step 4: Run it and verify the bundle boots**
 
@@ -280,18 +399,20 @@ Run:
 
 ```bash
 ./scripts/build-sidecar.sh
-PORT=0 node src-tauri/resources/api.mjs
+MASSIVE_API_KEY=probe PORT=0 node src-tauri/resources/api.mjs
 ```
 
-Expected: prints `FINDATA_PORT=<n>`. `curl http://127.0.0.1:<n>/` returns `findata-api ok`. Ctrl-C.
+Expected: prints `FINDATA_PORT=<n>`. In a second shell, `curl http://127.0.0.1:<n>/` returns `findata-api ok`. Ctrl-C.
 
-Then verify the vendored binary is the real thing:
+Then verify the vendored binary is the real thing, and can run the bundle itself:
 
 ```bash
-./src-tauri/binaries/node-x86_64-unknown-linux-gnu --version
+TRIPLE="$(rustc -Vv | awk '/^host: / { print $2 }')"
+./src-tauri/binaries/findata-node-$TRIPLE --version
+MASSIVE_API_KEY=probe PORT=0 ./src-tauri/binaries/findata-node-$TRIPLE src-tauri/resources/api.mjs
 ```
 
-Expected: `v24.x.x`.
+Expected: `v24.x.x`, then `FINDATA_PORT=<n>` again. Ctrl-C.
 
 - [ ] **Step 5: Commit**
 
@@ -364,17 +485,22 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-shell = "2"
 tauri-plugin-single-instance = "2"
-rusqlite = { version = "0.32", features = ["bundled"] }
+tauri-plugin-dialog = "2"
+rusqlite = { version = "0.40", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
+tokio = { version = "1", features = ["time"] }
 
 [features]
-default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 ```
 
-`rusqlite`'s `bundled` feature compiles SQLite from source: no `libsqlite3-dev` build requirement and no `libsqlite3-0` entry needed in `bundle.deb.depends`.
+Three things here are deliberate and easy to get wrong:
+
+- **There is no `default = ["custom-protocol"]` line.** That is a Tauri **v1** template artifact. `generate_context!` computes `dev = cfg!(not(feature = "custom-protocol"))`, so with it in `default`, the very first `cargo test db::` in Task 4 codegens in production mode and hard-errors with ``The `frontendDist` configuration is set to `../frontend/dist` but this path doesn't exist`` — nothing builds the frontend until Task 15. tauri-cli enables the feature itself for release builds.
+- **`rusqlite` is `0.40`**, the current release (verified against crates.io). Earlier drafts said `0.32`, four releases behind.
+- **`bundled`** compiles SQLite from source: no `libsqlite3-dev` build requirement and no `libsqlite3-0` entry in `bundle.deb.depends`.
 
 - [ ] **Step 3: `src-tauri/build.rs`**
 
@@ -417,7 +543,7 @@ Every path here resolves relative to `src-tauri/`; `before*Command` runs with cw
         "active": true,
         "targets": ["deb"],
         "icon": ["icons/icon.png"],
-        "externalBin": ["binaries/node"],
+        "externalBin": ["binaries/findata-node"],
         "resources": ["resources/api.mjs"]
     }
 }
@@ -454,43 +580,46 @@ fn main() {
 }
 ```
 
-- [ ] **Step 7: Generate an icon**
+- [ ] **Step 7: Generate the icon set**
 
-Tauri's bundler requires one. Any 512×512 PNG works:
+Tauri's bundler needs an RGBA icon set. Generate a source PNG, then let the CLI produce every size:
 
 ```bash
 mkdir -p src-tauri/icons
-convert -size 512x512 xc:'#0d1117' -fill '#22c55e' -pointsize 280 \
-    -gravity center -annotate 0 'F' src-tauri/icons/icon.png 2>/dev/null \
-    || python3 -c "
+python3 -c "
 import struct, zlib
 w = h = 512
-raw = b''.join(b'\x00' + bytes([13, 17, 23]) * w for _ in range(h))
+# RGBA (color type 6) — Tauri's icon tooling assumes an alpha channel.
+px = bytes([13, 17, 23, 255])
+raw = b''.join(b'\x00' + px * w for _ in range(h))
 def chunk(t, d):
     c = t + d
     return struct.pack('>I', len(d)) + c + struct.pack('>I', zlib.crc32(c))
 png = (b'\x89PNG\r\n\x1a\n'
-       + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+       + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0))
        + chunk(b'IDAT', zlib.compress(raw))
        + chunk(b'IEND', b''))
-open('src-tauri/icons/icon.png','wb').write(png)
+open('/tmp/findata-icon.png','wb').write(png)
 "
+npm run tauri icon /tmp/findata-icon.png
 ```
 
-- [ ] **Step 8: Pin the Vite dev port**
+`tauri icon` writes the full set into `src-tauri/icons/`. Then set `bundle.icon` to `["icons/32x32.png", "icons/128x128.png", "icons/icon.png"]` to match what it generated.
 
-In `frontend/vite.config.ts`, add to the exported config:
+- [ ] **Step 8: Pin the Vite dev port and build target**
+
+`frontend/vite.config.ts` **already contains** a `server: { port: 5173 }` block (Task 0 deleted the `.js` twin that was shadowing this file). Add `strictPort` to the existing block — do not paste a second `server` key, which is a TS1117 duplicate-property error — and add a new `build` block:
 
 ```ts
-server: {
-    port: 5173,
-    strictPort: true,
-},
-build: {
-    // WebKitGTK 4.1 lags Chromium; the default esbuild target can emit syntax
-    // it rejects, which shows up as a blank window rather than an error.
-    target: 'safari13',
-},
+	server: {
+		port: 5173,
+		strictPort: true,
+	},
+	build: {
+		// WebKitGTK 4.1 lags Chromium; the default esbuild target can emit syntax
+		// it rejects, which shows up as a blank window rather than an error.
+		target: 'safari13',
+	},
 ```
 
 `strictPort` matters: without it Vite silently moves to 5174 when 5173 is taken and `devUrl` then points at nothing.
@@ -526,9 +655,11 @@ core:default since the sidecar is spawned from Rust, not the webview."
   - `pub fn open(path: &std::path::Path) -> rusqlite::Result<rusqlite::Connection>` — opens, sets pragmas, applies migrations.
   - `pub struct Db(pub std::sync::Mutex<rusqlite::Connection>)` — the managed Tauri state Tasks 5 and 6 lock.
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **Step 1: Write the failing test — and declare the module in the same step**
 
-Append to `src-tauri/src/db.rs` (create the file with this test first):
+First add `mod db;` above `fn main()` in `src-tauri/src/main.rs`. This is not cosmetic ordering: an undeclared module is not part of the crate at all, so `cargo test db::` would compile fine, run zero tests, and exit 0 — the "verify it fails" gate in Step 2 would silently pass.
+
+Then create `src-tauri/src/db.rs` containing only:
 
 ```rust
 #[cfg(test)]
@@ -676,16 +807,14 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
 }
 ```
 
-- [ ] **Step 4: Declare the module**
-
-In `src-tauri/src/main.rs`, add `mod db;` above `fn main()`.
-
-- [ ] **Step 5: Run tests to verify they pass**
+- [ ] **Step 4: Run tests to verify they pass**
 
 Run: `cd src-tauri && cargo test db::`
 Expected: PASS, 4 tests.
 
-- [ ] **Step 6: Commit**
+(`PRAGMA journal_mode = WAL` returns `memory` rather than erroring on an in-memory database, so `configure()` is safe to run in the test helper.)
+
+- [ ] **Step 5: Commit**
 
 ```bash
 git add src-tauri/src/db.rs src-tauri/src/main.rs
@@ -716,9 +845,11 @@ than a row in app_state, which v1 creates."
   - `app_state_set(key: String, value: String) -> ()`
   - `pub struct TabRow { id: String, kind: String, position: i64, state: String }` serialized camelCase-free (fields are already single words).
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **Step 1: Write the failing test — and declare the module in the same step**
 
-Create `src-tauri/src/tabs.rs` with the test module first:
+Add `mod tabs;` to `src-tauri/src/main.rs` first, for the reason given in Task 4 Step 1: without it, `cargo test tabs::` runs zero tests and exits 0, so the failure gate is inert.
+
+Then create `src-tauri/src/tabs.rs` with the test module:
 
 ```rust
 #[cfg(test)]
@@ -927,16 +1058,12 @@ pub fn app_state_set(db: State<Db>, key: String, value: String) -> Result<(), St
 }
 ```
 
-- [ ] **Step 4: Declare the module**
-
-Add `mod tabs;` to `src-tauri/src/main.rs`.
-
-- [ ] **Step 5: Run tests to verify they pass**
+- [ ] **Step 4: Run tests to verify they pass**
 
 Run: `cd src-tauri && cargo test tabs::`
 Expected: PASS, 5 tests.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 5: Commit**
 
 ```bash
 git add src-tauri/src/tabs.rs src-tauri/src/main.rs
@@ -962,9 +1089,9 @@ Server-side validation lived in the deleted Hono route. The frontend only partia
 - Consumes: `db::Db`.
 - Produces: `watchlists_list() -> Vec<Watchlist>`, `watchlists_create(name) -> Watchlist`, `watchlists_update(id, name: Option<String>, symbols: Option<Vec<String>>) -> Watchlist`, `watchlists_delete(id) -> ()`. `pub struct Watchlist { id: String, name: String, symbols: Vec<String> }` — the exact wire shape `useApi.ts`'s `Watchlist` type already has.
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **Step 1: Write the failing test — and declare the module in the same step**
 
-Create `src-tauri/src/watchlists.rs` with:
+Add `mod watchlists;` to `src-tauri/src/main.rs` first (same reason as Tasks 4 and 5). Then create `src-tauri/src/watchlists.rs` with:
 
 ```rust
 #[cfg(test)]
@@ -988,14 +1115,26 @@ mod tests {
     }
 
     #[test]
-    fn clean_symbols_uppercases_dedupes_filters_and_caps() {
+    fn clean_symbols_uppercases_dedupes_and_filters() {
         let got = clean_symbols(&[
             "spy".into(), "SPY".into(), "brk.b".into(), "".into(),
-            "TOOLONG1".into(), "ok".into(),
+            "TOOLONG1".into(), "ok".into(), "NV1".into(),
         ]);
+        // "NV1" is rejected: the filter mirrors the route's ^[A-Z.]{1,6}$, which
+        // excludes digits. Fixtures for the cap test must therefore be letters only.
         assert_eq!(got, vec!["SPY", "BRK.B", "OK"]);
+    }
 
-        let many: Vec<String> = (0..150).map(|i| format!("A{i:04}")).collect();
+    #[test]
+    fn clean_symbols_caps_at_100() {
+        // Letters only, <= 6 chars, all distinct: AAA, AAB, ... via base-26.
+        let many: Vec<String> = (0..150u32)
+            .map(|i| {
+                let c = |n: u32| (b'A' + (n % 26) as u8) as char;
+                format!("{}{}{}", c(i / 676), c(i / 26), c(i))
+            })
+            .collect();
+        assert_eq!(many.len(), 150);
         assert_eq!(clean_symbols(&many).len(), 100);
     }
 
@@ -1187,16 +1326,12 @@ pub fn watchlists_delete(db: State<Db>, id: String) -> Result<(), String> {
 }
 ```
 
-- [ ] **Step 4: Declare the module**
-
-Add `mod watchlists;` to `src-tauri/src/main.rs`.
-
-- [ ] **Step 5: Run tests to verify they pass**
+- [ ] **Step 4: Run tests to verify they pass**
 
 Run: `cd src-tauri && cargo test watchlists::`
-Expected: PASS, 6 tests.
+Expected: PASS, 7 tests.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 5: Commit**
 
 ```bash
 git add src-tauri/src/watchlists.rs src-tauri/src/main.rs
@@ -1218,15 +1353,23 @@ this a 500-character name would persist and break the panel layout."
 **Interfaces:**
 - Consumes: Task 2's artifacts; `tauri-plugin-shell`.
 - Produces:
-  - `pub struct SidecarState { pub base: std::sync::Mutex<Option<String>> }` — managed state.
-  - `pub fn start(app: &tauri::AppHandle)` — spawns and supervises; emits `sidecar-ready` with `{ base: String }` and `sidecar-failed` with `{ reason: String }`.
-  - `#[tauri::command] pub fn api_base(state: State<SidecarState>) -> Option<String>`.
+  - `pub struct SidecarState { base: Mutex<Option<String>>, error: Mutex<Option<String>>, shutting_down: AtomicBool }` — managed state.
+  - `pub fn start(app: &tauri::AppHandle)` — spawns and supervises; emits `sidecar-ready { base }`, `sidecar-failed { reason }`, `sidecar-no-key { reason }`.
+  - `#[tauri::command] pub fn sidecar_status(state: State<SidecarState>) -> SidecarStatus` where `SidecarStatus { base: Option<String>, error: Option<String> }`.
 
-- [ ] **Step 1: Implement `sidecar.rs`**
+**Why `sidecar_status` and not `api_base`:** `start()` runs inside `setup()`, so a failure emitted there fires milliseconds into startup — long before the webview finishes its `listen('sidecar-failed')` IPC round-trip. Tauri does not replay events, so that message is lost forever, and the frontend would sit at `loading === true` permanently: exactly the state the spec's "terminal failure must reject" clause exists to prevent. A single command returning **both** halves of the state lets the webview seed itself at boot regardless of timing.
 
-This module is driven by process behaviour rather than pure logic, so it is covered by the manual verification in Step 3 and Task 15's checklist rather than by unit tests.
+- [ ] **Step 1: Declare the module**
+
+Add `mod sidecar;` to `src-tauri/src/main.rs` now. Without it the file is not part of the crate and Step 3's `cargo build` compiles none of it, deferring every error in this task to Task 8.
+
+- [ ] **Step 2: Implement `sidecar.rs`**
+
+This module is driven by process behaviour rather than pure logic, so it is covered by the manual verification in Task 8 and Task 15's checklist rather than by unit tests.
 
 ```rust
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -1234,16 +1377,16 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 
-const MAX_RESTARTS: u32 = 3;
+/// Consecutive failures *before reaching readiness*. A child that ran healthily
+/// and later exited resets this — otherwise the 4th respawn of a long session,
+/// days apart, would permanently stop supervision.
+const MAX_CONSECUTIVE_FAILURES: u32 = 3;
 
+#[derive(Default)]
 pub struct SidecarState {
     pub base: Mutex<Option<String>>,
-}
-
-impl Default for SidecarState {
-    fn default() -> Self {
-        Self { base: Mutex::new(None) }
-    }
+    pub error: Mutex<Option<String>>,
+    pub shutting_down: AtomicBool,
 }
 
 #[derive(Clone, Serialize)]
@@ -1256,9 +1399,20 @@ struct FailedPayload {
     reason: String,
 }
 
+#[derive(Serialize)]
+pub struct SidecarStatus {
+    base: Option<String>,
+    error: Option<String>,
+}
+
+/// Seeds the webview at boot with whatever already happened, so an event fired
+/// before `listen()` registered is not lost.
 #[tauri::command]
-pub fn api_base(state: State<SidecarState>) -> Option<String> {
-    state.base.lock().expect("sidecar mutex poisoned").clone()
+pub fn sidecar_status(state: State<SidecarState>) -> SidecarStatus {
+    SidecarStatus {
+        base: state.base.lock().expect("sidecar mutex poisoned").clone(),
+        error: state.error.lock().expect("sidecar mutex poisoned").clone(),
+    }
 }
 
 /// Reads MASSIVE_API_KEY from <app-config-dir>/env (dotenv-style KEY=VALUE).
@@ -1280,46 +1434,89 @@ fn read_api_key(app: &AppHandle) -> Option<String> {
     None
 }
 
+fn set_error(app: &AppHandle, event: &str, reason: String) {
+    *app.state::<SidecarState>()
+        .error
+        .lock()
+        .expect("sidecar mutex poisoned") = Some(reason.clone());
+    let _ = app.emit(event, FailedPayload { reason });
+}
+
 pub fn start(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        for attempt in 0..=MAX_RESTARTS {
-            match spawn_once(&app).await {
-                Ok(()) => {
-                    // Clean exit of the child: fall through and respawn.
-                }
-                Err(e) => {
-                    if attempt == MAX_RESTARTS {
-                        let _ = app.emit("sidecar-failed", FailedPayload { reason: e });
-                        return;
-                    }
-                }
+        let mut failures: u32 = 0;
+        loop {
+            // stop() sets this; without the check, killing the child during
+            // teardown looks like a crash and we spawn a fresh orphan that only
+            // the 2s parent heartbeat reaps.
+            if app.state::<SidecarState>().shutting_down.load(Ordering::SeqCst) {
+                return;
             }
-            // Exponential backoff: 200ms, 400ms, 800ms.
-            let ms = 200u64 << attempt;
+
+            match spawn_once(&app).await {
+                // Child reached readiness at least once, then exited. Not a
+                // failure of the supervisor — reset and respawn immediately.
+                Ok(true) => failures = 0,
+                // Never reached readiness, or failed to spawn at all.
+                Ok(false) | Err(_) => failures += 1,
+            }
+
+            if app.state::<SidecarState>().shutting_down.load(Ordering::SeqCst) {
+                return;
+            }
+            if failures > MAX_CONSECUTIVE_FAILURES {
+                set_error(
+                    &app,
+                    "sidecar-failed",
+                    "market data unavailable — the API process failed to start".into(),
+                );
+                return;
+            }
+
+            // Exponential backoff on consecutive failures: 200/400/800ms.
+            let ms = 200u64 << failures.min(3);
             tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
         }
-        let _ = app.emit(
-            "sidecar-failed",
-            FailedPayload { reason: "sidecar exited repeatedly".into() },
-        );
     });
 }
 
-async fn spawn_once(app: &AppHandle) -> Result<(), String> {
-    let mut cmd = app
+/// `Ok(true)`  — the child reached readiness (printed its port) before exiting.
+/// `Ok(false)` — the child exited without ever becoming ready.
+/// `Err(_)`    — could not spawn at all.
+async fn spawn_once(app: &AppHandle) -> Result<bool, String> {
+    let key = match read_api_key(app) {
+        Some(k) => k,
+        None => {
+            // A distinct event: this must NOT feed the base-URL state machine,
+            // or a subsequent sidecar-ready would clear the banner. And we do
+            // not spawn — a keyless sidecar 500s on every route instead.
+            set_error(
+                app,
+                "sidecar-no-key",
+                format!(
+                    "MASSIVE_API_KEY missing. Create {}/env containing MASSIVE_API_KEY=… then relaunch.",
+                    app.path()
+                        .app_config_dir()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|_| "<config dir>".into())
+                ),
+            );
+            return Err("no api key".into());
+        }
+    };
+
+    let cmd = app
         .shell()
-        .sidecar("node")
+        .sidecar("findata-node")
         .map_err(|e| format!("sidecar binary not found: {e}"))?;
 
     // Debug spawns the tsc output directly for a fast inner loop; release runs
     // the bundled resource. Both use the same PORT=0 + stdout handshake.
+    // CARGO_MANIFEST_DIR is compile-time exact; current_dir() would depend on
+    // how cargo was invoked.
     let script = if cfg!(debug_assertions) {
-        std::env::current_dir()
-            .map_err(|e| e.to_string())?
-            .join("../backend/dist/index.js")
-            .to_string_lossy()
-            .to_string()
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../backend/dist/index.js").to_string()
     } else {
         app.path()
             .resolve("resources/api.mjs", tauri::path::BaseDirectory::Resource)
@@ -1328,30 +1525,21 @@ async fn spawn_once(app: &AppHandle) -> Result<(), String> {
             .to_string()
     };
 
-    cmd = cmd
+    // tauri-plugin-shell's Command has no singular `env(k, v)` — only
+    // `envs(HashMap)`, which merges into the inherited environment.
+    let mut vars = HashMap::new();
+    vars.insert("PORT".to_string(), "0".to_string());
+    vars.insert("FINDATA_PARENT_PID".to_string(), std::process::id().to_string());
+    vars.insert("MASSIVE_API_KEY".to_string(), key);
+
+    let (mut rx, child) = cmd
         .args([script])
-        .env("PORT", "0")
-        .env("FINDATA_PARENT_PID", std::process::id().to_string());
-
-    if let Some(key) = read_api_key(app) {
-        cmd = cmd.env("MASSIVE_API_KEY", key);
-    } else {
-        let _ = app.emit(
-            "sidecar-failed",
-            FailedPayload {
-                reason: format!(
-                    "MASSIVE_API_KEY missing. Create {}/env containing MASSIVE_API_KEY=... then relaunch.",
-                    app.path()
-                        .app_config_dir()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_else(|_| "<config dir>".into())
-                ),
-            },
-        );
-    }
-
-    let (mut rx, child) = cmd.spawn().map_err(|e| format!("spawn failed: {e}"))?;
+        .envs(vars)
+        .spawn()
+        .map_err(|e| format!("spawn failed: {e}"))?;
     app.manage_child(child);
+
+    let mut became_ready = false;
 
     // The receiver MUST be drained even if events are only logged: an undrained
     // channel fills the ~64KB pipe buffer and the sidecar blocks on its next
@@ -1363,10 +1551,10 @@ async fn spawn_once(app: &AppHandle) -> Result<(), String> {
                 for l in line.lines() {
                     if let Some(port) = l.trim().strip_prefix("FINDATA_PORT=") {
                         let base = format!("http://127.0.0.1:{}", port.trim());
-                        *app.state::<SidecarState>()
-                            .base
-                            .lock()
-                            .expect("sidecar mutex poisoned") = Some(base.clone());
+                        let state = app.state::<SidecarState>();
+                        *state.base.lock().expect("sidecar mutex poisoned") = Some(base.clone());
+                        *state.error.lock().expect("sidecar mutex poisoned") = None;
+                        became_ready = true;
                         // Receiving this line is the readiness proof: the
                         // listener is already accepting connections.
                         let _ = app.emit("sidecar-ready", ReadyPayload { base });
@@ -1383,14 +1571,17 @@ async fn spawn_once(app: &AppHandle) -> Result<(), String> {
                     .base
                     .lock()
                     .expect("sidecar mutex poisoned") = None;
-                return Err(format!("sidecar terminated: {:?}", payload.code));
+                eprintln!("[sidecar] terminated: {:?}", payload.code);
+                return Ok(became_ready);
             }
             _ => {}
         }
     }
-    Ok(())
+    Ok(became_ready)
 }
 ```
+
+Note that a terminated child returns `Ok(became_ready)`, not `Err`. The supervisor needs to tell "ran for six hours, then died" (respawn, reset the counter) apart from "never came up" (count toward the failure cap) — collapsing both into `Err` is what would make the fourth respawn of a long session kill market data permanently.
 
 Add a `manage_child` helper in the same file so the child handle outlives the spawn scope and can be killed on exit:
 
@@ -1420,10 +1611,15 @@ impl ManageChild for AppHandle {
     }
 }
 
-/// Called on window close and app exit. The Node side also self-terminates via
+/// Called on window close and app exit. Sets `shutting_down` FIRST so the
+/// supervisor does not read the kill as a crash and respawn an orphan mid-teardown.
+/// The Node side also self-terminates via
 /// FINDATA_PARENT_PID, which covers SIGKILL of the shell — this covers the
 /// polite paths immediately rather than after the heartbeat's 2s poll.
 pub fn stop(app: &AppHandle) {
+    app.state::<SidecarState>()
+        .shutting_down
+        .store(true, Ordering::SeqCst);
     if let Some(child) = app
         .state::<ChildHandle>()
         .0
@@ -1436,18 +1632,12 @@ pub fn stop(app: &AppHandle) {
 }
 ```
 
-- [ ] **Step 2: Add tokio for the backoff sleep**
-
-In `src-tauri/Cargo.toml` dependencies, add:
-
-```toml
-tokio = { version = "1", features = ["time"] }
-```
-
 - [ ] **Step 3: Verify it compiles**
 
-Run: `cd src-tauri && cargo build`
-Expected: compiles clean. Runtime verification happens in Task 8 once it is wired into `main.rs`.
+`tokio` is already in `Cargo.toml` from Task 3.
+
+Run: `cd src-tauri && ../scripts/build-sidecar.sh && cargo build`
+Expected: compiles clean. The `build-sidecar.sh` call is not optional — `tauri_build::build()` errors if `binaries/findata-node-<triple>` is missing. Runtime verification happens in Task 8.
 
 - [ ] **Step 4: Commit**
 
@@ -1483,7 +1673,18 @@ mod sidecar;
 mod tabs;
 mod watchlists;
 
-use tauri::{Manager, RunEvent, WindowEvent};
+use std::sync::atomic::AtomicBool;
+
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+
+/// Guards the close handshake so the veto happens exactly once.
+static FLUSHING: AtomicBool = AtomicBool::new(false);
+
+/// Called by the webview once `useTabs.flush()` has resolved.
+#[tauri::command]
+fn confirm_close(window: tauri::Window) {
+    let _ = window.destroy();
+}
 
 fn main() {
     tauri::Builder::default()
@@ -1496,15 +1697,32 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(sidecar::SidecarState::default())
         .manage(sidecar::ChildHandle::default())
         .setup(|app| {
-            // Migrations run BEFORE the window exists. Otherwise the webview's
-            // onMounted can fire invoke('tabs_list') against unmanaged state,
-            // and a rejected tabs_list is indistinguishable from an empty one —
+            // Migrations run in setup(), before the event loop starts dispatching
+            // IPC — so no invoke('tabs_list') can be serviced before the DB is
+            // managed. (The window itself is created during build(), earlier than
+            // this; what matters is that no command can run yet.) A rejected
+            // tabs_list is indistinguishable from an empty one on the frontend,
             // which would replace the user's workspace with a default tab.
             let dir = app.path().app_data_dir()?;
-            let conn = db::open(&dir.join("app.db"))?;
+            let path = dir.join("app.db");
+            let conn = match db::open(&path) {
+                Ok(c) => c,
+                Err(e) => {
+                    // The spec requires a dialog naming the path: a .deb-launched
+                    // app shows the user nothing if we only panic to stderr.
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                    app.dialog()
+                        .message(format!("Cannot open {}\n\n{e}", path.display()))
+                        .kind(MessageDialogKind::Error)
+                        .title("FinData — database error")
+                        .blocking_show();
+                    return Err(Box::new(e));
+                }
+            };
             app.manage(db::Db(std::sync::Mutex::new(conn)));
 
             sidecar::start(&app.handle().clone());
@@ -1521,11 +1739,25 @@ fn main() {
             watchlists::watchlists_create,
             watchlists::watchlists_update,
             watchlists::watchlists_delete,
-            sidecar::api_base,
+            sidecar::sidecar_status,
+            confirm_close,
         ])
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { .. } = event {
-                sidecar::stop(&window.app_handle().clone());
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                // The spec assigns the debounce flush to CloseRequested, not to
+                // the webview's `beforeunload` — WebKitGTK destroys the webview
+                // without reliably running it, and an async flush has nothing to
+                // await. So: veto the close, ask the webview to flush, and let it
+                // call back. The timeout is the backstop for a wedged webview.
+                if !FLUSHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    api.prevent_close();
+                    let w = window.clone();
+                    let _ = window.emit("flush-now", ());
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        let _ = w.destroy();
+                    });
+                }
             }
         })
         .build(tauri::generate_context!())
@@ -1550,11 +1782,11 @@ chmod 600 ~/.config/com.kaihive.findata/env
 
 - [ ] **Step 3: Verify the whole shell end to end**
 
-Run: `cd backend && npm run build && cd .. && npm run tauri dev`
+Run: `cd backend && npm run build && cd .. && ./scripts/build-sidecar.sh && npm run tauri dev`
 
 Expected, in order:
 1. The window opens (tab-less SPA for now).
-2. The terminal shows no `[sidecar]` error lines.
+2. The terminal shows no `[sidecar]` error lines, and one `FINDATA_PORT=` was parsed (add a temporary `println!` in the Stdout arm if you want to see it).
 3. In a second shell, `ls ~/.local/share/com.kaihive.findata/app.db` exists, and
 
    ```bash
@@ -1564,9 +1796,9 @@ Expected, in order:
 
    prints `1` and the three table names.
 4. `pgrep -af 'backend/dist/index.js'` shows exactly one process.
-5. Close the window. `pgrep -af 'backend/dist/index.js'` now shows nothing.
+5. Close the window, wait 2 s, then `pgrep -af 'backend/dist/index.js'` shows nothing — and stays empty. A process appearing a second later means `shutting_down` is not being checked and the supervisor respawned an orphan mid-teardown.
 
-- [ ] **Step 4: Verify orphan protection**
+- [ ] **Step 4: Verify orphan protection and the no-key path**
 
 Relaunch `npm run tauri dev`, then from another shell:
 
@@ -1577,6 +1809,17 @@ pgrep -af 'backend/dist/index.js'
 ```
 
 Expected: no output — the heartbeat noticed the dead parent within its 2 s poll and exited.
+
+Then confirm the missing-key path does not spawn a useless sidecar:
+
+```bash
+mv ~/.config/com.kaihive.findata/env ~/.config/com.kaihive.findata/env.bak
+npm run tauri dev     # window opens; no node process should start
+pgrep -af 'backend/dist/index.js' || echo "correctly did not spawn"
+mv ~/.config/com.kaihive.findata/env.bak ~/.config/com.kaihive.findata/env
+```
+
+Expected: `correctly did not spawn`. The banner itself lands in Task 14.
 
 - [ ] **Step 5: Commit**
 
@@ -1603,7 +1846,8 @@ ExitRequested."
 - Produces:
   - `export const isDesktop: boolean`
   - `export function apiBase(): Promise<string>` — resolves when a base is known, rejects on terminal sidecar failure.
-  - `export const desktop: { tabsList, tabsCreate, tabsUpdateState, tabsClose, appStateGet, appStateSet, watchlistsList, watchlistsCreate, watchlistsUpdate, watchlistsDelete }` — all returning promises, with a localStorage-backed implementation when not running under Tauri.
+  - `export const sidecarError: Ref<string | null>` — drives the banners Task 14 renders.
+  - `export const desktop: DesktopStore` — an explicitly declared interface (not an inferred union of two object literals, which makes call signatures fragile and `vi.spyOn` unreliable), with a localStorage-backed implementation when not running under Tauri.
   - `export type TabRow = { id: string; kind: TabKind; position: number; state: string }`
   - `export type TabKind = 'replay' | 'watchlist'`
 
@@ -1675,6 +1919,7 @@ Expected: FAIL — cannot resolve `./useDesktop`.
 - [ ] **Step 4: Implement `useDesktop.ts`**
 
 ```ts
+import { ref, type Ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
@@ -1711,30 +1956,63 @@ export function apiBase(): Promise<string> {
 	return new Promise((resolve, reject) => waiters.push({ resolve, reject }));
 }
 
+/** Surfaced as a banner by App.vue. Set by both failure events. */
+export const sidecarError: Ref<string | null> = ref(null);
+
 if (isDesktop) {
 	void listen<{ base: string }>('sidecar-ready', (e) => {
 		base = e.payload.base;
 		failure = null;
+		sidecarError.value = null;
 		settle();
 	});
 	void listen<{ reason: string }>('sidecar-failed', (e) => {
 		base = null;
 		failure = e.payload.reason;
+		sidecarError.value = e.payload.reason;
 		// Terminal failure must reject, not hang: a pending promise would leave
 		// every tab at loading===true with no error and no recovery.
 		settle();
 	});
-	void invoke<string | null>('api_base').then((b) => {
-		if (b && !base) { base = b; settle(); }
+	// A separate event on purpose: the no-key case must not touch `base`/`failure`,
+	// because a later sidecar-ready would otherwise clear the banner.
+	void listen<{ reason: string }>('sidecar-no-key', (e) => {
+		sidecarError.value = e.payload.reason;
+	});
+	// Seed from state rather than relying on events: start() runs in setup() and
+	// can emit before this module's listeners are registered. Tauri does not
+	// replay events, so without this an early failure is lost forever.
+	void invoke<{ base: string | null; error: string | null }>('sidecar_status').then((s) => {
+		if (s.base && !base) { base = s.base; settle(); }
+		if (s.error && !s.base) {
+			sidecarError.value = s.error;
+			if (!base) { failure = s.error; settle(); }
+		}
 	});
 } else {
 	base = import.meta.env.VITE_API_BASE ?? 'http://localhost:5172';
 }
 
+// ---- store interface ------------------------------------------------------
+export interface DesktopStore {
+	tabsList(): Promise<TabRow[]>;
+	tabsCreate(id: string, kind: TabKind, state: string): Promise<TabRow>;
+	tabsUpdateState(id: string, state: string): Promise<void>;
+	tabsClose(id: string): Promise<void>;
+	appStateGet(key: string): Promise<string | null>;
+	appStateSet(key: string, value: string): Promise<void>;
+	watchlistsList(): Promise<Watchlist[]>;
+	watchlistsCreate(name: string): Promise<Watchlist>;
+	watchlistsUpdate(id: string, name?: string, symbols?: string[]): Promise<Watchlist>;
+	watchlistsDelete(id: string): Promise<void>;
+}
+
 // ---- localStorage fallback store -----------------------------------------
 const LS_TABS = 'findata.tabs';
 const LS_STATE = 'findata.app-state';
-const LS_WL = 'findata.watchlists';
+// Deliberately NOT 'findata.watchlists' — that key belonged to the retired
+// local-mode store, and reusing it would surface a stale blob in the dev loop.
+const LS_WL = 'findata.browser-watchlists';
 
 function lsGet<T>(key: string, fallback: T): T {
 	try { return JSON.parse(localStorage.getItem(key) ?? '') as T; }
@@ -1742,7 +2020,7 @@ function lsGet<T>(key: string, fallback: T): T {
 }
 const lsSet = (key: string, v: unknown) => localStorage.setItem(key, JSON.stringify(v));
 
-const browserStore = {
+const browserStore: DesktopStore = {
 	tabsList: async (): Promise<TabRow[]> =>
 		lsGet<TabRow[]>(LS_TABS, []).slice().sort((a, b) => a.position - b.position),
 	tabsCreate: async (id: string, kind: TabKind, state: string): Promise<TabRow> => {
@@ -1780,7 +2058,7 @@ const browserStore = {
 		lsSet(LS_WL, lsGet<Watchlist[]>(LS_WL, []).filter((w) => w.id !== id)),
 };
 
-const tauriStore = {
+const tauriStore: DesktopStore = {
 	tabsList: () => invoke<TabRow[]>('tabs_list'),
 	tabsCreate: (id: string, kind: TabKind, state: string) =>
 		invoke<TabRow>('tabs_create', { id, kind, state }),
@@ -1796,7 +2074,7 @@ const tauriStore = {
 	watchlistsDelete: (id: string) => invoke<void>('watchlists_delete', { id }),
 };
 
-export const desktop = isDesktop ? tauriStore : browserStore;
+export const desktop: DesktopStore = isDesktop ? tauriStore : browserStore;
 ```
 
 - [ ] **Step 5: Run tests to verify they pass**
@@ -1939,18 +2217,24 @@ describe('useExplorer instance isolation', () => {
 	it('two concurrent instances both finish loading with their own bars', async () => {
 		const { useExplorer } = await import('./useExplorer');
 		const scope = effectScope();
-		scope.run(() => {
-			const a = useExplorer(() => settings('SPY'), () => true);
-			const b = useExplorer(() => settings('QQQ'), () => true);
+		try {
+			// MUST await: scope.run() returns the callback's promise, and without
+			// awaiting it the test resolves before a single expect() runs — the
+			// assertions then surface (if at all) as a detached unhandled
+			// rejection, so the gate would pass against the buggy code too.
+			await scope.run(async () => {
+				const a = useExplorer(() => settings('SPY'), () => true);
+				const b = useExplorer(() => settings('QQQ'), () => true);
 
-			void a.loadUnderlying();
-			void b.loadUnderlying();
+				// fetchUnderlying is called synchronously before the first await,
+				// so gates[0] is A's and gates[1] is B's.
+				void a.loadUnderlying();
+				void b.loadUnderlying();
 
-			// Resolve out of order: A's request started first but lands second.
-			// With module-level counters, B's load bumps the shared counter and
-			// A's response is discarded at the seq check — including the
-			// `finally` that clears `loading`, stranding a permanent spinner.
-			return Promise.resolve().then(async () => {
+				// Resolve out of order: A's request started first but lands second.
+				// With module-level counters, B's load bumps the shared counter and
+				// A's response is discarded at the seq check — including the
+				// `finally` that clears `loading`, stranding a permanent spinner.
 				gates[1].resolve([bar(2)]);
 				gates[0].resolve([bar(1)]);
 				await new Promise((r) => setTimeout(r, 0));
@@ -1961,14 +2245,15 @@ describe('useExplorer instance isolation', () => {
 				expect(b.underlyingBars.value).toHaveLength(1);
 				expect(a.underlyingBars.value[0].t).toBe(1);
 				expect(b.underlyingBars.value[0].t).toBe(2);
-			});
-		});
-		scope.stop();
+			})!;
+		} finally {
+			scope.stop();
+		}
 	});
 });
 ```
 
-Asserting `loading === false` on **both** matters: a half-fix that clears `loading` unconditionally would pass a non-interference-only assertion.
+Two things make this test load-bearing rather than decorative. Asserting `loading === false` on **both** instances catches a half-fix that clears `loading` unconditionally without fixing the guards. And the `await` on `scope.run(...)` is what makes the failure a *test failure* — without it the suite reports PASS regardless.
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -2019,15 +2304,23 @@ And add a watcher beside the existing `watch(playing)` at line 196:
 	});
 ```
 
-- [ ] **Step 5: Run tests to verify they pass**
+- [ ] **Step 5: Patch the one existing call site so the build stays honest**
 
-Run: `cd frontend && npx vitest run src/composables/useExplorer.test.ts`
-Expected: PASS.
+`App.vue:16` still calls `useExplorer(() => settings.value)` and is not rewritten until Task 14. Add the second argument now so the signature change does not sit silently broken across three tasks:
 
-- [ ] **Step 6: Commit**
+```ts
+const explorer = useExplorer(() => settings.value, () => true);
+```
+
+- [ ] **Step 6: Run tests to verify they pass**
+
+Run: `cd frontend && npx vitest run src/composables/useExplorer.test.ts && npx vue-tsc -b && find src -name '*.js' -delete`
+Expected: PASS, and typecheck clean.
+
+- [ ] **Step 7: Commit**
 
 ```bash
-git add frontend/src/composables/useExplorer.ts frontend/src/composables/useExplorer.test.ts
+git add frontend/src/composables/useExplorer.ts frontend/src/composables/useExplorer.test.ts frontend/src/App.vue
 git commit -m "fix(explorer): per-instance sequence guards and clock suspension
 
 Module-level counters were correct with exactly one explorer. With N live
@@ -2089,7 +2382,16 @@ and `persist` loses its mode check:
 	}
 ```
 
-Rewire the four mutations to `desktop.watchlistsCreate/Update/Delete`.
+Rewire the four mutations to `desktop.watchlistsCreate/Update/Delete`. **The call shape changes from an options object to positional arguments** — this is the easiest thing in the task to get wrong, because passing an object still compiles into `name` at runtime:
+
+```ts
+	// before: updateWatchlist(id, { name: clean })
+	void persist(id, () => desktop.watchlistsUpdate(id, clean));
+	// before: updateWatchlist(id, { symbols })
+	void persist(id, () => desktop.watchlistsUpdate(id, undefined, symbols));
+```
+
+Replace `void retryProbe()` at `useWatchlists.ts:197` with `void load()`.
 
 - [ ] **Step 3: Move UI prefs from localStorage into `app_state`**
 
@@ -2111,6 +2413,8 @@ Replace the `useStorage<Ui>('findata.watchlist-ui', ...)` at line 28. `columnOpe
 	});
 	watch(ui, (v) => void desktop.appStateSet('watchlist_ui', JSON.stringify(v)), { deep: true });
 ```
+
+**Delete `setColumnOpen` (`useWatchlists.ts:86`) entirely.** It does `ui.value = { ...ui.value, columnOpen: v }`, which is an excess-property error the moment `Ui` loses the field. `columnOpen` becomes per-tab state owned by `ReplayTabState`, so the store has no business holding it.
 
 - [ ] **Step 4: Refcount visible consumers**
 
@@ -2138,19 +2442,38 @@ Remove `onScopeDispose(clearTimer)` at line 195 — app-root scope never dispose
 
 - [ ] **Step 5: Update `WatchlistPanel.vue`**
 
-Remove the `storeReady` / `storeMode` gated loading and retry UI, and call `registerVisible()` on mount:
+Remove the `storeReady` / `storeMode` gated loading and retry UI. Register on *visibility*, not on mount — under `v-show` a hidden tab stays mounted forever, so an `onMounted`-only registration would hold the count above zero and defeat the whole suspension mechanism:
 
 ```ts
-import { onMounted, onBeforeUnmount } from 'vue';
+import { watch, onBeforeUnmount } from 'vue';
+
+const props = defineProps<{
+	wl: ReturnType<typeof useWatchlists>;
+	currentSymbol: string;
+	isActive: boolean;
+}>();
+
 let unregister: (() => void) | null = null;
-onMounted(() => { unregister = props.wl.registerVisible(); });
+watch(() => props.isActive, (active) => {
+	if (active && !unregister) unregister = props.wl.registerVisible();
+	else if (!active && unregister) { unregister(); unregister = null; }
+}, { immediate: true });
 onBeforeUnmount(() => { unregister?.(); unregister = null; });
 ```
+
+`ReplayTab.vue` passes `:is-active="isActive"` down in Task 14.
 
 - [ ] **Step 6: Verify**
 
 Run: `cd frontend && npx vitest run && npx vue-tsc -b && find src -name '*.js' -delete`
-Expected: all suites pass; typecheck clean.
+Expected: all suites pass. **Typecheck is NOT clean yet** and that is expected: `App.vue` still references `watchlists.ui.value.columnOpen` (`:123`, `:206`) and `watchlists.setColumnOpen` (`:124`), and still passes no `is-active` to `WatchlistPanel`. Those are fixed in Task 14. Confirm the errors are confined to `App.vue`:
+
+```bash
+cd frontend && npx vue-tsc -b 2>&1 | grep -v '^App.vue' | grep -v '^$' || echo "errors confined to App.vue"
+find src -name '*.js' -delete
+```
+
+Expected: `errors confined to App.vue`.
 
 - [ ] **Step 7: Commit**
 
@@ -2395,34 +2718,48 @@ export const useTabs = createGlobalState(() => {
 	const active = computed(() => tabs.value.find((t) => t.id === activeId.value) ?? null);
 
 	const timers = new Map<string, ReturnType<typeof setTimeout>>();
+	// Serializes writes per tab so two blobs cannot land out of order, mirroring
+	// the writeChains pattern in useWatchlists.ts:90-96.
+	const chains = new Map<string, Promise<unknown>>();
+	const retries = new Map<string, number>();
 
 	function cancelPending(id: string) {
 		const t = timers.get(id);
 		if (t) { clearTimeout(t); timers.delete(id); }
+		retries.delete(id);
+	}
+
+	function write(id: string): Promise<unknown> {
+		const tab = tabs.value.find((t) => t.id === id);
+		if (!tab) return Promise.resolve();
+		const prev = chains.get(id) ?? Promise.resolve();
+		const next = prev
+			.catch(() => {})
+			.then(() => desktop.tabsUpdateState(id, JSON.stringify(tab.state)));
+		chains.set(id, next);
+		return next;
 	}
 
 	function schedulePersist(id: string) {
 		cancelPending(id);
 		timers.set(id, setTimeout(() => {
 			timers.delete(id);
-			const tab = tabs.value.find((t) => t.id === id);
-			if (!tab) return;
-			void desktop.tabsUpdateState(id, JSON.stringify(tab.state))
-				.catch((e) => {
-					console.error('tab state write failed; retrying', e);
-					schedulePersist(id);
-				});
+			void write(id).catch((e) => {
+				// Capped backoff, not a flat 400ms forever: a permanently broken
+				// DB would otherwise spin at 2.5 writes/sec with console spam.
+				const n = (retries.get(id) ?? 0) + 1;
+				retries.set(id, n);
+				console.error(`tab state write failed (attempt ${n})`, e);
+				if (n <= 5) setTimeout(() => schedulePersist(id), DEBOUNCE_MS * 2 ** n);
+			});
 		}, DEBOUNCE_MS));
 	}
 
-	/** Force every pending write out — called on window close. */
+	/** Force every pending write out — called from the close handshake. */
 	async function flush() {
 		const ids = [...timers.keys()];
 		ids.forEach(cancelPending);
-		await Promise.all(ids.map((id) => {
-			const tab = tabs.value.find((t) => t.id === id);
-			return tab ? desktop.tabsUpdateState(id, JSON.stringify(tab.state)) : Promise.resolve();
-		}));
+		await Promise.all(ids.map((id) => write(id).catch(() => {})));
 	}
 
 	async function init() {
@@ -2439,6 +2776,12 @@ export const useTabs = createGlobalState(() => {
 		}
 		tabs.value = rows.map((r) => ({ id: r.id, kind: r.kind, state: hydrate(r.kind, r.state) }));
 		status.value = 'ready';
+
+		// Persist repairs so a corrupt row does not re-warn on every launch.
+		for (const r of rows) {
+			const repaired = tabs.value.find((t) => t.id === r.id)!;
+			if (JSON.stringify(repaired.state) !== r.state) schedulePersist(r.id);
+		}
 
 		if (tabs.value.length === 0) {
 			await createTab('replay');
@@ -2593,11 +2936,40 @@ function setReplaySpeed(v: number) { patch({ replay: { ...settings.value.replay,
 function onSetType(t: ContractType) { explorer.setType(t); patch({ ctype: t }); }
 function onBeginReplayTrade(t: ContractType) { explorer.beginReplayTrade(t); patch({ ctype: t }); }
 
-defineExpose({ explorer, settings });
+// The remaining four handlers today's TopBar template binds (App.vue:130-135).
+function setShowPrice(v: boolean)  { patch({ showPrice: v }); }
+function setShowVolume(v: boolean) { patch({ showVolume: v }); }
+function setShowMc(v: boolean)     { patch({ showMc: v }); }
+function toggleReplayPlay()        { explorer.playing.value = !explorer.playing.value; }
+
+// `settings` is exposed as a GETTER, not the computed itself: defineExpose runs
+// its payload through proxyRefs, so a top-level ref is unwrapped on the parent
+// side and `inst.settings.value` would be undefined. `explorer` is unaffected —
+// it is a plain object whose nested refs survive, which is what makes this trap
+// easy to miss.
+defineExpose({ explorer, getSettings: () => settings.value });
 </script>
 ```
 
-The template is today's `App.vue` template with `settings` → `settings` (now a computed), the `@update:*` handlers pointing at the functions above, `:watchlist-open="settings.watchlistOpen"` / `@update:watchlist-open="(v) => patch({ watchlistOpen: v })"`, and `v-if="settings.watchlistOpen"` on `WatchlistPanel`.
+The template is today's `App.vue` template with these changes:
+
+- **A single root element.** Today's `App.vue` has `<div class="app">` wrapping everything; moving `TopBar` + `<main>` + `NewsModal` out gives this component a three-node fragment root, and Vue refuses to apply `v-show` to a multi-root component — it logs *"Runtime directive used on component with non-element root node"* and drops the directive, so **every tab renders at once, stacked**. Wrap them in:
+
+  ```vue
+  <template>
+      <div class="replay-tab"> … </div>
+  </template>
+
+  <style scoped>
+  /* App.vue's .app is a column flexbox at height:100%, and .main relies on
+     flex:1 — without these the chart pane collapses to zero height. */
+  .replay-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  </style>
+  ```
+
+- `@update:*` handlers point at the functions above.
+- `:watchlist-open="settings.watchlistOpen"` and `@update:watchlist-open="(v) => patch({ watchlistOpen: v })"` on `TopBar`.
+- `v-if="settings.watchlistOpen"` and `:is-active="isActive"` on `WatchlistPanel`.
 
 - [ ] **Step 2: `WatchlistTab.vue` — placeholder**
 
@@ -2683,11 +3055,13 @@ function pick(kind: TabKind) {
 ```vue
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref } from 'vue';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import TabBar from './components/TabBar.vue';
 import ReplayTab from './components/ReplayTab.vue';
 import WatchlistTab from './components/WatchlistTab.vue';
 import { useTabs } from './composables/useTabs';
-import type { TabKind } from './composables/useDesktop';
+import { sidecarError, type TabKind } from './composables/useDesktop';
 
 const tabs = useTabs();
 const replayRefs = ref<Record<string, InstanceType<typeof ReplayTab> | null>>({});
@@ -2707,12 +3081,13 @@ function onKeyDown(e: KeyboardEvent) {
 	if (!tab || tab.kind !== 'replay') return;
 	const inst = replayRefs.value[tab.id];
 	if (!inst) return;
-	const { explorer, settings } = inst as unknown as {
+	// getSettings() rather than a settings ref — defineExpose unwraps refs.
+	const { explorer, getSettings } = inst as unknown as {
 		explorer: ReturnType<typeof import('./composables/useExplorer').useExplorer>;
-		settings: { value: { replay: { enabled: boolean } } };
+		getSettings: () => { replay: { enabled: boolean } };
 	};
 	if (e.key === ' ') {
-		if (!settings.value.replay.enabled) return;
+		if (!getSettings().replay.enabled) return;
 		e.preventDefault();
 		explorer.playing.value = !explorer.playing.value;
 	} else if (e.key === 'Escape') {
@@ -2722,15 +3097,34 @@ function onKeyDown(e: KeyboardEvent) {
 	}
 }
 
+// `×` is zero-friction and has no undo, so closing a tab mid-session must not
+// silently discard its trade log.
+async function onClose(id: string) {
+	const inst = replayRefs.value[id] as unknown as
+		{ explorer?: { trades: { value: unknown[] } } } | null;
+	const n = inst?.explorer?.trades.value.length ?? 0;
+	if (n > 0 && !window.confirm(`This tab has ${n} trade${n === 1 ? '' : 's'}. Close it anyway?`)) return;
+	delete replayRefs.value[id];
+	await tabs.closeTab(id);
+}
+
+let unlistenFlush: (() => void) | null = null;
+
 onMounted(async () => {
 	window.addEventListener('keydown', onKeyDown);
+	// Rust vetoes the close, emits this, and waits for confirm_close. WebKitGTK
+	// does not reliably run `beforeunload`, and an async flush has nothing to
+	// await there — this is the handshake the spec asks for.
+	unlistenFlush = await listen('flush-now', async () => {
+		await tabs.flush();
+		await invoke('confirm_close');
+	});
 	await tabs.init();
 });
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
-
-// The last settings toggle before quitting would otherwise be lost to the
-// 400ms debounce.
-window.addEventListener('beforeunload', () => void tabs.flush());
+onBeforeUnmount(() => {
+	window.removeEventListener('keydown', onKeyDown);
+	unlistenFlush?.();
+});
 
 const onCreate = (kind: TabKind) => void tabs.createTab(kind);
 </script>
@@ -2741,7 +3135,7 @@ const onCreate = (kind: TabKind) => void tabs.createTab(kind);
 			:tabs="tabs.tabs.value"
 			:active-id="tabs.activeId.value"
 			@select="tabs.setActive"
-			@close="(id) => tabs.closeTab(id)"
+			@close="onClose"
 			@create="onCreate"
 		/>
 
@@ -2749,6 +3143,10 @@ const onCreate = (kind: TabKind) => void tabs.createTab(kind);
 			Could not read saved tabs. Your workspace is intact on disk — restart the app.
 			Nothing has been created or overwritten.
 		</div>
+
+		<!-- Covers both spec-required sidecar banners: "market data unavailable"
+		     and the MASSIVE_API_KEY message, which names the path to create. -->
+		<div v-if="sidecarError" class="warn">{{ sidecarError }}</div>
 
 		<template v-for="t in tabs.tabs.value" :key="t.id">
 			<ReplayTab
@@ -2771,21 +3169,43 @@ const onCreate = (kind: TabKind) => void tabs.createTab(kind);
 <style scoped>
 .app { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
 .fatal { margin: 12px; padding: 12px 14px; border: 1px solid var(--red, #ef4444); border-radius: var(--r); color: var(--red, #ef4444); }
+.warn  { margin: 8px 12px 0; padding: 8px 12px; border: 1px solid var(--amber, #f59e0b); border-radius: var(--r); color: var(--amber, #f59e0b); font-size: 13px; }
 </style>
 ```
 
-- [ ] **Step 5: Remove the now-unused `useSettings()`**
+- [ ] **Step 5: Make charts survive being resized while hidden**
+
+`v-show` sets `display: none`, so a hidden tab's chart container is zero-sized and its `ResizeObserver` either does not fire or reports 0×0. Resize the window with a background tab and it comes back collapsed. This is a known-hazardous pairing with `lightweight-charts` and the verification below tests for it, so implement the fix rather than discovering it.
+
+In `ChartStack.vue`, add an `isActive` prop (passed down from `ReplayTab.vue`) and re-apply dimensions on reactivation:
+
+```ts
+const props = defineProps<{ /* …existing… */ isActive: boolean }>();
+
+watch(() => props.isActive, async (active) => {
+	if (!active) return;
+	await nextTick();   // let display:none lift so offsetWidth is real
+	for (const chart of charts) {
+		const el = chart.container;
+		if (el.offsetWidth > 0) chart.api.applyOptions({ width: el.offsetWidth, height: el.offsetHeight });
+	}
+});
+```
+
+Adapt the loop to however `ChartStack.vue` already tracks its chart instances and containers.
+
+- [ ] **Step 6: Remove the now-unused `useSettings()`**
 
 Delete the `useSettings()` function from `useSettings.ts`, keeping `DEFAULTS`, `REPLAY_DEFAULTS`, `WATCHLIST_DEFAULTS` and every type export — `useExplorer.ts:14` imports `Settings` from there. Drop the now-unused `useStorage` import.
 
-- [ ] **Step 6: Verify**
+- [ ] **Step 7: Verify**
 
 Run: `cd frontend && npx vitest run && npx vue-tsc -b && find src -name '*.js' -delete`
-Expected: all suites pass, typecheck clean.
+Expected: all suites pass, **and typecheck is now clean** — this is the task that closes the window opened in Tasks 11 and 12.
 
-- [ ] **Step 7: Verify in the running app**
+- [ ] **Step 8: Verify in the running app**
 
-Run: `cd backend && npm run build && cd .. && npm run tauri dev`
+Run: `cd backend && npm run build && cd .. && ./scripts/build-sidecar.sh && npm run tauri dev`
 
 Expected:
 1. One Replay tab titled `▶ SPY`, chart loads.
@@ -2793,10 +3213,11 @@ Expected:
 3. Switch between them — both charts render, neither shows a stuck spinner.
 4. `+` → `Watchlist` opens `☰ Watchlist` with the placeholder body.
 5. Close all tabs one by one; the last close immediately yields a fresh `▶ SPY`.
-6. Quit and relaunch: the tabs and their symbols come back.
+6. Toggle "show MC" off and quit **immediately** (inside the 400 ms debounce). Relaunch: the toggle must still be off. That is the close handshake working; if it reverts, `flush-now`/`confirm_close` is not wired.
 7. With tab 2 hidden, resize the window, then switch to it — the chart must render at the new size, not collapsed.
+8. Open a replay tab, take a trade, then close the tab — a confirmation must appear.
 
-- [ ] **Step 8: Commit**
+- [ ] **Step 9: Commit**
 
 ```bash
 git add frontend/src/App.vue frontend/src/components/TabBar.vue frontend/src/components/ReplayTab.vue frontend/src/components/WatchlistTab.vue frontend/src/composables/useSettings.ts
@@ -2822,7 +3243,9 @@ Restored tabs load lazily on first activation rather than all at boot."
 
 - [ ] **Step 1: Write the migration script**
 
-Uses the `psql` and `sqlite3` CLIs, sidestepping both the `pg` driver (deleted in Task 1) and Node's experimental `node:sqlite`.
+Sidesteps both the `pg` driver (deleted in Task 1) and Node's experimental `node:sqlite`.
+
+**`psql` is not installed on this machine** — verified. Postgres is reachable only through the container, so the script uses `docker exec dev-postgres psql`, the same route `setup-local-postgres.sh` used. `sqlite3` is present at `~/anaconda3/bin/sqlite3`.
 
 Create `scripts/pg-to-sqlite.mjs`:
 
@@ -2835,26 +3258,32 @@ Create `scripts/pg-to-sqlite.mjs`:
 //   never create tables, or it would duplicate the DDL and leave user_version
 //   unset so v1 later re-runs against existing tables.
 //
-//   Usage: POSTGRES_CONN=postgresql://app:...@localhost:5432/stock \
-//              node scripts/pg-to-sqlite.mjs
+//   Usage: node scripts/pg-to-sqlite.mjs
+//
+//   psql is NOT installed locally; Postgres is reachable only via the container.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const DB = join(homedir(), '.local/share/com.kaihive.findata/app.db');
-const conn = process.env.POSTGRES_CONN;
+const CONTAINER = process.env.PG_CONTAINER ?? 'dev-postgres';
+const PG_USER = process.env.PG_USER ?? 'app';
+const PG_DB = process.env.PG_DB ?? 'stock';
+const PG_PASS = process.env.PG_PASS ?? 'local_dev_pw';
 
-if (!conn) { console.error('POSTGRES_CONN is required'); process.exit(1); }
 if (!existsSync(DB)) {
     console.error(`${DB} not found — launch the app once and quit it first.`);
     process.exit(1);
 }
 
-const sql = `SELECT json_agg(row_to_json(t)) FROM
+const sql = `SELECT COALESCE(json_agg(row_to_json(t)), '[]') FROM
     (SELECT id, name, symbols, position FROM watchlists ORDER BY position, id) t`;
-const raw = execFileSync('psql', [conn, '-tAc', sql], { encoding: 'utf8' }).trim();
-const rows = JSON.parse(raw || '[]') ?? [];
+const raw = execFileSync('docker', [
+    'exec', '-e', `PGPASSWORD=${PG_PASS}`, CONTAINER,
+    'psql', '-U', PG_USER, '-d', PG_DB, '-tAc', sql,
+], { encoding: 'utf8' }).trim();
+const rows = JSON.parse(raw || '[]');
 console.log(`read ${rows.length} watchlists from postgres`);
 
 const esc = (s) => `'${String(s).replace(/'/g, "''")}'`;
@@ -2879,13 +3308,13 @@ console.log(`app.db now holds ${out} watchlists`);
 - [ ] **Step 2: Run the migration**
 
 ```bash
-npm run tauri dev     # launch once so migrations create app.db, then quit
-POSTGRES_CONN="postgresql://app:local_dev_pw@localhost:5432/stock" node scripts/pg-to-sqlite.mjs
+npm run tauri dev     # launch once so migrations create app.db, then QUIT it
+node scripts/pg-to-sqlite.mjs
 ```
 
 Expected: `read 14 watchlists from postgres` then `app.db now holds 14 watchlists`.
 
-Re-run it once to confirm idempotence: the second run must still report 14.
+Re-run it once to confirm idempotence: the second run must still report 14. Then verify the migration in the app — relaunch, open the watchlist column, and confirm the sector lists are there with their symbols.
 
 - [ ] **Step 3: Delete the retired deployment surface**
 
@@ -2910,15 +3339,23 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if [[ "${1:-}" == "--browser" ]]; then
     API_PORT="${API_PORT:-5172}"
+    # dotenv/config is gone from the backend (Rust injects the env in the desktop
+    # app, and dotenv breaks the ESM bundle), so the key must be supplied here or
+    # every route 500s with "MASSIVE_API_KEY not set".
+    ENV_FILE="$HOME/.config/com.kaihive.findata/env"
+    [[ -f "$ENV_FILE" ]] && export "$(grep '^MASSIVE_API_KEY=' "$ENV_FILE" | xargs)"
     (cd "$ROOT/backend" && PORT="$API_PORT" npm run dev) &
     (cd "$ROOT/frontend" && VITE_API_BASE="http://localhost:$API_PORT" npm run dev) &
     trap 'kill 0' EXIT
     wait
 else
     npm --prefix "$ROOT/backend" run build
+    "$ROOT/scripts/build-sidecar.sh"
     npm --prefix "$ROOT" run tauri dev
 fi
 ```
+
+`VITE_API_BASE` survives *only* as an inline variable for this `--browser` path — it is no longer read from any `.env` file. Don't delete the read in `useDesktop.ts`.
 
 - [ ] **Step 5: Update `CLAUDE.md`**
 
@@ -2929,21 +3366,35 @@ Rewrite these sections to match reality:
 - **Required env** — `~/.config/com.kaihive.findata/env` holding `MASSIVE_API_KEY`. Delete `VITE_API_BASE`, `API_PORT=5172`, `CORS_ORIGIN`, `GCP_DEPLOY_BUCKET`.
 - **Backend architecture** — seven route modules (drop `/watchlists`), stateless, loopback-only, `PORT=0` + `FINDATA_PORT=` stdout handshake.
 - **Frontend architecture** — `useTabs` owns tabs; each Replay tab owns a `useExplorer`; `useWatchlists` is a `createGlobalState` singleton. **The seq counters are per-instance now** — replace the existing module-level description, and note `tradeSeq` is an id suffix, not a guard.
-- **Add a gotcha:** `vue-tsc -b` emits `.js` twins into `frontend/src/` that shadow the `.ts` sources in Vite and vitest; delete them after any build.
+- **Add a gotcha:** `vue-tsc -b` emits `.js` twins that shadow their `.ts` sources — including `frontend/vite.config.js`, which Vite resolves *before* `vite.config.ts`, silently discarding every config edit. Delete them after any build:
+  `find frontend/src -name '*.js' -delete && rm -f frontend/vite.config.js frontend/vite.config.d.ts`
+- **Note the command surface:** there is no `tabs_set_active` command — the active tab id lives in `app_state` under `active_tab_id`. The spec's command list says otherwise; this is the authority.
+- **Note the sidecar contract:** binary is `findata-node` (never `node`), spawned with `PORT=0`, and it prints `FINDATA_PORT=<n>` on stdout as both the port and the readiness signal. `MASSIVE_API_KEY` comes from `~/.config/com.kaihive.findata/env`.
 
 - [ ] **Step 6: Full verification**
 
 ```bash
-cd backend && npm test && cd ../src-tauri && cargo test && cd ../frontend && npx vitest run && npx vue-tsc -b && find src -name '*.js' -delete
-cd .. && npm run build
+cd backend && npm test
+cd ../src-tauri && cargo test
+cd ../frontend && npx vitest run && npx vue-tsc -b
+cd .. && find frontend/src -name '*.js' -delete && rm -f frontend/vite.config.js frontend/vite.config.d.ts
+npm run build
+find frontend/src -name '*.js' -delete && rm -f frontend/vite.config.js frontend/vite.config.d.ts
 ```
 
-Expected: every suite green, and `npm run build` produces a `.deb` under `src-tauri/target/release/bundle/deb/`.
+Expected: every suite green, and `npm run build` produces a `.deb` under `src-tauri/target/release/bundle/deb/`. The cleanup runs **after** `npm run build` too — `beforeBuildCommand` re-emits the twins.
 
-Install and run it:
+Inspect the package before installing, to confirm the sidecar did not land on a path that collides with the system:
 
 ```bash
-sudo dpkg -i src-tauri/target/release/bundle/deb/FinData_1.0.0_amd64.deb
+DEB=$(ls src-tauri/target/release/bundle/deb/*.deb | head -1)
+dpkg -c "$DEB" | grep -E 'findata-node|api\.mjs|/usr/bin/'
+```
+
+Expected: `findata-node` and `api.mjs` appear, and **no plain `/usr/bin/node` entry**. Then install and run:
+
+```bash
+sudo dpkg -i "$DEB"
 findata &
 sleep 5 && pgrep -af api.mjs      # exactly one
 pkill -9 findata
@@ -2972,4 +3423,14 @@ Two spec items had no task and are now folded in: the `beforeunload` flush (Task
 
 **Type consistency.** `TabRow`/`TabKind` are defined in Task 9 and consumed unchanged in 13 and 14. `Watchlist` is `{id, name, symbols}` in Rust (Task 6) and TS (Task 9) alike. `useExplorer(settings, isActive)` gains its second parameter in Task 11 and every call site in Task 14 passes it. `desktop.*` method names match one-to-one between the two store implementations in Task 9 and their Rust commands in Tasks 5–6.
 
-**Known ordering constraint.** Task 10 leaves `useWatchlists.ts` with type errors until Task 12 lands — called out explicitly in Task 10 Step 3 so an implementer doesn't chase it. Tasks 10, 11 and 12 must run in order.
+**Known ordering constraints.** Tasks must run in numeric order; three windows are deliberately left open and are called out at the step that opens them:
+
+1. **Task 10 → 12:** `useApi.ts` deletes the watchlist HTTP surface, so `useWatchlists.ts` has type errors until Task 12 rewires it.
+2. **Task 12 → 14:** `useWatchlists`'s `Ui` type loses `columnOpen` and `setColumnOpen` is deleted, so `App.vue:123,124,206` are broken until Task 14 rewrites `App.vue`. Task 12's verification asserts the errors are *confined to `App.vue`* rather than claiming a clean typecheck.
+3. **Task 11:** `useExplorer` gains a required `isActive` parameter. Task 11 Step 5 patches `App.vue`'s single call site with a temporary `() => true` so the tree typechecks clean at the end of that task rather than staying broken across three.
+
+Task 14 Step 7 is the first point at which `vue-tsc -b` is clean with the final shapes in place.
+
+**Prerequisites that are easy to miss.** `./scripts/build-sidecar.sh` must have run before *any* `cargo` command (Tasks 4–8, 15) because `tauri_build::build()` errors on a missing `externalBin`. And Task 0 must run first, or four test files cannot execute and three config edits are silently discarded.
+
+**Post-review corrections.** This plan was revised after an adversarial review gate. The changes that would otherwise have cost real implementation time: the app/server split in Task 1 (seven suites would have bound real sockets); `default = ["custom-protocol"]` removed from `Cargo.toml` (the first `cargo test` would have hard-errored on a missing `frontend/dist`); `envs(HashMap)` instead of the nonexistent `Command::env()`; `mod X;` moved into Step 1 of Tasks 4–7 (three TDD gates were inert, reporting success with zero tests); the sidecar renamed `findata-node` (it would have shipped `/usr/bin/node` in the `.deb`); `sidecar_status` replacing `api_base` (failures emitted during `setup()` were unreachable); `ReplayTab` given a single root node (`v-show` does not apply to multi-root components, so every tab would have rendered stacked); `defineExpose` exposing a getter (`proxyRefs` unwraps refs, so `settings.value` was `undefined` and every Space keypress would have thrown); `await scope.run(...)` in the isolation test (it passed before any assertion ran); the `clean_symbols` cap fixture (digits are rejected by the filter, so it asserted 100 against 0); and the migration script switched to `docker exec` (`psql` is not installed).
