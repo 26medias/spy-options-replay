@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { app } from '../src/index.js';
+import { app } from '../src/app.js';
 
 describe('/strikes', () => {
     beforeEach(() => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { app } from '../src/index.js';
+import { app } from '../src/app.js';
 
 const SAMPLE_BARS = [
     { t: 1774238400000, o: 6.04, h: 7.10, l: 5.80, c: 6.50, v: 520 },

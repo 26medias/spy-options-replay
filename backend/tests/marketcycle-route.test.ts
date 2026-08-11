@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { app } from '../src/index.js';
+import { app } from '../src/app.js';
 
 /** Build a synthetic Massive response: returns N bars starting at `startMs`,
  * separated by `stepMs`, with prices following a sin wave so MC produces
