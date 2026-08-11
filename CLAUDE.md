@@ -16,7 +16,7 @@ The backend builds to `backend/dist/` (tsc) and the frontend to `frontend/dist/`
 Backend (run from `backend/`):
 
 ```bash
-npm run dev          # tsx watch src/index.ts — local API on :3000
+npm run dev          # tsx watch src/index.ts — local API on $PORT (defaults to :3000)
 npm run build        # tsc → dist/
 npm test             # vitest run (one-shot)
 npm run test:watch   # vitest watch
@@ -31,12 +31,14 @@ npm run build        # vue-tsc -b && vite build  (type-checks before bundling)
 npm run preview      # serve built bundle
 ```
 
-There's no lint step and no root-level orchestration — start backend and frontend in separate terminals during development. The frontend reads the API base from `VITE_API_BASE` (defaults to `http://localhost:3000`).
+There's no lint step. `./local.sh [--backend] [--frontend]` from the repo root is the local dev entrypoint: it starts the backend on `API_PORT` (default **5172**, since :3000 is taken by another app on the dev machine) and pins the frontend's `VITE_API_BASE` to that same port. Both are overridable (`API_PORT=... ./local.sh`, `VITE_API_BASE=https://... ./local.sh --frontend`). Keep the port in `local.sh` and `frontend/.env` in sync — Vite gives an inline `VITE_*` env var precedence over `.env`, so `local.sh` wins when it's the launcher.
+
+The frontend reads the API base from `VITE_API_BASE` (code fallback in `useApi.ts` is `http://localhost:3000`).
 
 ## Required env
 
 - `backend/.env` → `MASSIVE_API_KEY=...` (Massive/Polygon bearer token; the backend throws 500 without it). `CORS_ORIGIN` defaults to `*`. `GCP_DEPLOY_BUCKET` is for deploys only.
-- `frontend/.env` → `VITE_API_BASE=http://localhost:3000`
+- `frontend/.env` → `VITE_API_BASE=http://localhost:5172` (match `local.sh`'s `API_PORT`)
 
 ## Architecture
 
