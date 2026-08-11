@@ -4,83 +4,127 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repo layout
 
-Two independent npm packages, no monorepo tooling:
+A Tauri 2 desktop app (Linux) made of three packages:
 
-- `backend/` — Hono API on Node 22, deployable as a Google Cloud Function. Wraps the upstream Massive market-data API (Polygon-compatible).
+- `backend/` — Hono API on Node. A **stateless** proxy over the upstream Massive market-data API (Polygon-compatible), shipped as a bundled sidecar. It owns no storage.
 - `frontend/` — Vue 3 + Vite SPA using `lightweight-charts` for the candle/option/MC panes.
+- `src-tauri/` — the Rust shell. Owns `app.db` (SQLite via rusqlite) and the sidecar's lifecycle.
 
-The backend builds to `backend/dist/` (tsc) and the frontend to `frontend/dist/` (vite). Both have `.env` files (gitignored); examples are in `backend/.env.example` and `frontend/.env.example`.
+Plus a root `package.json` holding only `@tauri-apps/cli`.
+
+The split is the point: **Rust owns everything local and durable, the sidecar owns everything upstream and stateless, the webview owns presentation.** The sidecar never touches a database.
+
+```
+Tauri shell (Rust)                    ~/.local/share/com.kaihive.findata/
+  ├─ owns app.db  ◄── rusqlite ────►  app.db   (tabs, app_state, watchlists)
+  ├─ spawns findata-node + api.mjs, PORT=0
+  └─ hosts the webview  (origin: tauri://localhost)
+        │
+        ├── invoke()  →  Rust commands        — persistence only
+        └── fetch()   →  127.0.0.1:PORT       — market data only, CORS-allowed
+```
+
+There is no web deploy. `deploy.sh`, the Cloud Function entrypoint and the GCS bucket target were all retired.
 
 ## Commands
 
-Backend (run from `backend/`):
+From the repo root:
 
 ```bash
-npm run dev          # tsx watch src/index.ts — local API on $PORT (defaults to :3000)
-npm run build        # tsc → dist/
-npm test             # vitest run (one-shot)
-npm run test:watch   # vitest watch
-npx vitest run tests/marketcycle.test.ts   # single test file
+./local.sh              # tauri dev — builds the backend + sidecar first
+./local.sh --browser    # backend + vite only, for Chrome-based verification
+npm run tauri dev       # same as ./local.sh, if the artifacts are already built
+npm run build           # backend tsc → sidecar bundle → tauri build (.deb)
+./scripts/build-sidecar.sh   # rebuild just the sidecar artifacts
 ```
 
-Frontend (run from `frontend/`):
+Backend (from `backend/`): `npm run dev` (tsx watch, reads `.env` via `--env-file`), `npm run build`, `npm test`, `npx vitest run tests/marketcycle.test.ts`.
 
-```bash
-npm run dev          # vite — :5173
-npm run build        # vue-tsc -b && vite build  (type-checks before bundling)
-npm run preview      # serve built bundle
-```
+Frontend (from `frontend/`): `npm run build`, `npx vitest run`, `npx vue-tsc -b`.
 
-There's no lint step. `./local.sh [--backend] [--frontend]` from the repo root is the local dev entrypoint: it starts the backend on `API_PORT` (default **5172**, since :3000 is taken by another app on the dev machine) and pins the frontend's `VITE_API_BASE` to that same port. Both are overridable (`API_PORT=... ./local.sh`, `VITE_API_BASE=https://... ./local.sh --frontend`). Keep the port in `local.sh` and `frontend/.env` in sync — Vite gives an inline `VITE_*` env var precedence over `.env`, so `local.sh` wins when it's the launcher.
+Rust (from `src-tauri/`): `cargo test`, `cargo build`.
 
-The frontend reads the API base from `VITE_API_BASE` (code fallback in `useApi.ts` is `http://localhost:3000`).
+No lint step. CI runs `tsc`/`vue-tsc`, `vitest` and `cargo test`.
+
+**`vite dev` alone is not a working target** — the frontend calls `invoke()`, which only exists inside a Tauri webview. `useDesktop` detects `window.__TAURI_INTERNALS__` and falls back to a localStorage-backed store when absent, which is what makes `./local.sh --browser` usable in Chrome for everything except the Rust boundary.
+
+### Two gotchas that waste real time
+
+- **`vue-tsc -b` emits `.js` twins that shadow their `.ts` sources.** They are gitignored, but Vite resolves `vite.config.js` *before* `vite.config.ts`, and Vite/Vitest resolve `src/**/*.js` before the matching `.ts`. A stale twin makes your edit silently inert. After any `vue-tsc -b` or `npm run build`:
+  ```bash
+  find frontend/src -name '*.js' -delete && rm -f frontend/vite.config.js frontend/vite.config.d.ts
+  ```
+- **`./scripts/build-sidecar.sh` must have run before any `cargo` command.** `tauri_build::build()` copies `externalBin` entries next to the target binary and errors when one is missing; `src-tauri/binaries/` is gitignored.
 
 ## Required env
 
-- `backend/.env` → `MASSIVE_API_KEY=...` (Massive/Polygon bearer token; the backend throws 500 without it). `CORS_ORIGIN` defaults to `*`. `GCP_DEPLOY_BUCKET` is for deploys only.
-- `frontend/.env` → `VITE_API_BASE=http://localhost:5172` (match `local.sh`'s `API_PORT`)
+- `~/.config/com.kaihive.findata/env` → `MASSIVE_API_KEY=...` (dotenv-style, mode 0600). Rust reads it and injects it into the sidecar's environment at spawn; it is never written to the webview or the database. Missing it produces a banner naming the path, and the sidecar is deliberately **not** spawned.
+- `backend/.env` → same key, for `./local.sh --browser` only.
+
+The `.deb` does not bundle the key.
 
 ## Architecture
 
-### Backend — five route modules over a Massive API helper
+### Backend — seven route modules over a Massive API helper
 
-`src/index.ts` is dual-purpose: it both starts a local listener (when run as the entry script) and exports a `handler(req, res)` that adapts Node's `IncomingMessage`/`ServerResponse` to the Web Fetch API so Hono can run on Google Cloud Functions. Don't break either entrypoint when editing.
+`src/app.ts` exports the Hono app with no side effects; `src/index.ts` is the executable entry that calls `serve()` and installs the parent-death heartbeat. **Tests import `src/app.js`** — importing the entry would bind a real socket per test file and hang the vitest worker.
 
-All upstream calls go through `src/massive.ts:massive()`, which converts non-2xx responses into `HTTPException`s carrying the upstream message. Hono surfaces those as JSON errors. Routes:
+The sidecar contract:
 
-- `GET /spy?date&timeframe` — SPY OHLCV, minute or daily.
-- `GET /expiry?date&timeframe` — for `minute`, returns the same date (0DTE). For `daily`, queries Massive's options-reference endpoint for the first call expiring ≥ `date+30d` (falls back to `date+30d` if none found).
-- `GET /strikes?date&expiry&near` — strikes within ±6 % of `near` for the given expiry, deduped and sorted.
-- `GET /option?ticker&from_date&timeframe` — option-contract OHLCV. Parses the OCC ticker format (`O:SPY{YYMMDD}{C|P}{strike×1000}`) to derive expiry; daily range stops at min(expiry, today).
-- `GET /marketcycle?date&timeframe` — three-tier MC indicator (`fast/mid/slow`) computed in `src/lib/marketcycle.ts`. The route fans out three parallel Massive fetches with timeframe-specific lookbacks (minute: 1m/5m/15m bars over 2/5/11 days; daily: 1d/1w/1M bars over 6/24/96 months), trims `fast` to `dateStart` and keeps mid/slow plus exactly one "carry-in" point preceding `dateStart`. A single tier failing yields `[]` for that tier; the route still returns 200.
+- Spawned with `PORT=0`, so the OS picks the port. Rust choosing it would be a TOCTOU race.
+- Prints `FINDATA_PORT=<n>` on stdout. Rust parses that line, and **receiving it is the readiness signal** — the listener is already accepting connections.
+- Binds `127.0.0.1` explicitly. `serve()` defaults to `0.0.0.0`, which would publish an unauthenticated proxy holding `MASSIVE_API_KEY` to the LAN.
+- Keeps `hono/cors` with a literal allow-list. The webview's origin is `tauri://localhost`, so every request to the sidecar is **cross-origin**; deleting the middleware fails every chart load with an opaque network error.
+- Self-terminates when `FINDATA_PARENT_PID` disappears. `tauri-plugin-shell` only kills children on clean exit paths, so SIGKILL of the shell would otherwise orphan it.
 
-`src/lib/marketcycle.ts` is a faithful TypeScript port of a Python pandas-based indicator (`ress/marketcycle.py`, not in this repo). The implementation must stay numerically equivalent — RSI uses pandas-style `ewm(adjust=True, ignore_na=False)`, not Wilder's smoothing. The golden fixture at `tests/fixtures/mc-golden.json` pins this against the Python reference; if you change indicator math, regenerate the fixture or expect failures in `tests/marketcycle.test.ts`.
+All upstream calls go through `src/massive.ts:massive()`, which converts non-2xx responses into `HTTPException`s. Routes: `/underlying`, `/expiry`, `/strikes`, `/option`, `/marketcycle`, `/quotes`, `/news`.
 
-The backend uses `.js` import suffixes throughout (`from '../massive.js'`) because the build emits ESM — leave them in TS source even though they resolve to `.ts` at dev time.
+`src/lib/marketcycle.ts` is a faithful TypeScript port of a Python pandas indicator (`ress/marketcycle.py`, not in this repo). It must stay numerically equivalent — RSI uses pandas-style `ewm(adjust=True, ignore_na=False)`, not Wilder's smoothing. `tests/fixtures/mc-golden.json` pins it at 1e-9; if you change indicator math, regenerate the fixture or expect failures.
 
-### Frontend — single-page replay tool
+The backend uses `.js` import suffixes throughout (ESM-emit requirement) — leave them in TS source. **No native addons and no CJS-only dependencies**: the sidecar ships as an esbuild ESM bundle, and a dynamic `require()` inside one throws at runtime (this is what removing `dotenv` fixed).
 
-The whole UI is driven by two composables:
+### Rust shell — `src-tauri/src/`
 
-- `composables/useSettings.ts` — `{ date, timeframe, ctype }` persisted to `localStorage` via `@vueuse/core`'s `useStorage`, with `mergeDefaults: true` so the shape can grow without breaking older clients.
-- `composables/useExplorer.ts` — owns all chart/option/MC state. Loading is staged: `loadSpy → selectEntry → loadStrikes → selectStrike → loadOption`. Strike and option loads use module-level `strikesSeq` / `optionSeq` counters as a stale-request guard — fast user clicks must not let an older fetch overwrite newer state. The MarketCycle fetch is fire-and-forget with `void`: failures log to console and clear `mc.value`, never surfacing in `errorMsg`.
+- `db.rs` — pragmas run immediately after open and **before any transaction** (`journal_mode=WAL` errors inside one); `foreign_keys` and `busy_timeout` are per-connection and set on every open. Migrations are tracked by `PRAGMA user_version`, not a row in `app_state` — `app_state` is itself created by v1.
+- `tabs.rs` / `watchlists.rs` — pure `&Connection` functions plus thin **synchronous** `#[tauri::command]` wrappers, so no `MutexGuard` crosses an `.await`. `position` is `MAX(position)+1`, never `count()`. `tabs_update_state` is an UPDATE, never an UPSERT — a debounced write landing after a close must not resurrect the row.
+- `sidecar.rs` — spawn, stdout port handshake, restart. The `CommandEvent` receiver **must always be drained**, or the ~64 KB pipe fills and the sidecar blocks mid-request. The failure counter resets when a child reaches readiness, so a long-lived app cannot exhaust its retries days apart. `stop()` sets `shutting_down` first so teardown cannot race the supervisor into spawning an orphan.
+- `main.rs` — migrations run in `setup()` before the event loop dispatches IPC. `CloseRequested` vetoes the close, emits `flush-now`, and waits for `confirm_close` so the debounce flushes; WebKitGTK does not reliably run `beforeunload`.
 
-Position math: budget is hard-coded $1,000. `nContracts = max(1, floor(1000 / (entryPrice × 100)))` — we always buy at least one contract even if it exceeds budget, and surface the deficit on the "Over budget" row in `StatsPanel.vue`. Max gain/loss are computed from option closes at-or-after `entry.tsSec` (note the s vs ms unit shift when filtering bars).
+A single `Connection` behind `State<Mutex<Connection>>` — `rusqlite::Connection` is `!Sync`, and a pool would only manufacture `SQLITE_BUSY` for a single-user app.
 
-OCC ticker construction lives in `frontend/src/lib/ticker.ts`. The format is mirrored on the backend in `routes/option.ts` (it slices the same bytes), so changes to the format need both sides.
+### Frontend — multi-tab shell
 
-`frontend/src/lib/time.ts` holds all date math. Use `etTimestamp` and `etFormat` for anything user-facing — the chart axis is in ET, not UTC, and `maxAvailableDate()` knows that Polygon publishes ~22:00 ET.
+- `composables/useTabs.ts` — a `createGlobalState` singleton owning the ordered tab list and active id. A **failed** `tabs_list` sets `status='error'` and creates nothing; conflating it with an empty list would orphan the user's workspace behind a persisted default tab. Unparseable `state` keeps the tab and hydrates from defaults. The date clamp (`maxAvailableDate()`) runs on both create and restore. Writes are debounced ~400 ms per tab through a serialized chain; close cancels the pending write, and failures retry with capped backoff.
+- `composables/useExplorer.ts` — one instance **per replay tab**. Loading is staged: `loadUnderlying → selectEntry → loadStrikes → selectStrike → loadOption`. Its `strikesSeq` / `optionSeq` / `underlyingSeq` guards are **per-instance, inside the factory closure** — at module scope a fetch in tab B would invalidate tab A's in-flight response, and since the `finally` that clears `loading` is behind the same check, tab A would sit at a permanent spinner with no error. `tradeSeq` moved with them but is an id suffix, not a guard. Suspension is driven by an `isActive` getter and tracked separately from `playing`, which is user-visible state.
+- `composables/useWatchlists.ts` — a `createGlobalState` singleton serving N panels, so polling is refcounted over *visible* consumers (`useDocumentVisibility` is window-level and cannot see a `v-show`n tab). Its `quotesSeq` stays module-level precisely because there is exactly one instance.
+- `composables/useDesktop.ts` — typed `invoke()` wrappers and the API base. The base is a **re-resolvable ref**, not a one-shot promise: the sidecar port is ephemeral and changes on respawn. It seeds from the `sidecar_status` command because failures emitted during Rust `setup()` fire before the webview registers listeners, and Tauri does not replay events.
+- `components/ReplayTab.vue` — must keep a **single root element**. Vue silently drops `v-show` on a multi-root component and every tab renders stacked. `defineExpose` exposes `getSettings: () => settings.value`, not the computed — `proxyRefs` unwraps top-level refs, so `inst.settings.value` would be `undefined`.
+
+Tabs render under `v-show` and stay alive; a restored tab loads lazily on first activation, not at boot. `ChartStack` re-measures on reactivation by cycling `autoSize`, since lightweight-charts ignores explicit sizes while it is on.
+
+Position math: budget is hard-coded $1,000. `nContracts = max(1, floor(1000 / (entryPrice × 100)))` — always at least one contract, with the deficit surfaced on the "Over budget" row in `StatsPanel.vue`. Max gain/loss come from option closes at-or-after `entry.tsSec` (note the s vs ms shift when filtering bars).
+
+OCC ticker construction lives in `frontend/src/lib/ticker.ts`, mirrored on the backend in `routes/option.ts` — format changes need both sides. `frontend/src/lib/time.ts` holds all date math; use `etTimestamp` / `etFormat` for anything user-facing, since the chart axis is ET.
+
+## Data
+
+One SQLite file at `~/.local/share/com.kaihive.findata/app.db`: `tabs`, `app_state`, `watchlists`. `tabs.state` is an opaque JSON blob — Rust stores and returns it without parsing, which preserves the `mergeDefaults` tolerance the frontend relies on so a tab's shape can grow without a schema migration.
+
+There is no `tabs_set_active` command; the active tab id lives in `app_state` under `active_tab_id`.
+
+`scripts/pg-to-sqlite.mjs` was the one-shot Postgres → SQLite migration (via `docker exec dev-postgres psql`; `psql` is not installed locally). It uses `ON CONFLICT DO NOTHING`, so a re-run cannot revert edits made in the app.
 
 ## Tests
 
-- `backend/tests/marketcycle.test.ts` — pinned to `mc-golden.json` against pandas output (tolerance 1e-9). Treat it as a regression gate on indicator math.
-- `backend/tests/marketcycle-route.test.ts` — full route test using `app.request()` and a `vi.spyOn(global, 'fetch')` triple-mock for the three Massive calls. Pattern to copy when testing other routes.
-- `backend/tests/{spy,option,strikes,expiry}.test.ts` — same pattern, mocking a single `fetch`.
-- No frontend tests yet.
+- `backend/tests/marketcycle.test.ts` — pinned to `mc-golden.json` (tolerance 1e-9). Treat as a regression gate on indicator math.
+- `backend/tests/marketcycle-route.test.ts` — full route test via `app.request()` and a `vi.spyOn(global, 'fetch')` triple-mock. Pattern to copy.
+- `backend/tests/{underlying,option,strikes,expiry,quotes,news}.test.ts` — same pattern, single `fetch` mock.
+- `src-tauri` — `cargo test`, in-memory SQLite.
+- `frontend` — vitest under **jsdom** (the new suites need `localStorage` and `crypto.randomUUID`). `useExplorer.test.ts` is a regression gate on the per-instance guards: it asserts **both** instances end with `loading === false`, so a half-fix that clears `loading` unconditionally cannot pass. `useTabs.test.ts` pins the write-retry cap at 6 attempts.
 
 ## Conventions
 
-- Indentation: **1 tab = 4 spaces**, everywhere.
-- TypeScript `strict: true` on both sides; frontend additionally enforces `noUnusedLocals` / `noUnusedParameters`. CI only runs `tsc` (via `vue-tsc` for the frontend) and `vitest` — no separate lint.
+- **Indentation: match the file you are editing.** `CLAUDE.md` historically said "1 tab = 4 spaces"; in practice the repo is mixed — a few `lib/` files use literal tabs, most use 4 spaces. Do not reindent wholesale; keep diffs to the lines you actually change.
+- TypeScript `strict: true` on both sides; frontend also enforces `noUnusedLocals` / `noUnusedParameters`, so dead code is a build failure.
 - Backend imports use `.js` suffixes (ESM-emit requirement); don't strip them.
 - All MC arrays are `number[]` with `NaN` (not `null`) for warmup/missing slots — preserve that contract when adding indicators.
