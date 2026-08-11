@@ -2314,8 +2314,19 @@ const explorer = useExplorer(() => settings.value, () => true);
 
 - [ ] **Step 6: Run tests to verify they pass**
 
-Run: `cd frontend && npx vitest run src/composables/useExplorer.test.ts && npx vue-tsc -b && find src -name '*.js' -delete`
-Expected: PASS, and typecheck clean.
+Run: `cd frontend && npx vitest run src/composables/useExplorer.test.ts`
+Expected: PASS, 1 test.
+
+Then check the typecheck **window**, not cleanliness:
+
+```bash
+cd frontend && npx vue-tsc -b --force 2>&1 | grep -v 'useWatchlists.ts' || echo "errors confined to useWatchlists.ts"
+find src -name '*.js' -delete && rm -f vite.config.js vite.config.d.ts
+```
+
+Expected: `errors confined to useWatchlists.ts` — four `TS2305` errors on line 4, inherited from Task 10 deleting the watchlist HTTP surface, closed by Task 12. **This step must NOT demand a clean typecheck**; that would contradict ordering constraint #1 in the Self-Review. Note `vue-tsc -b` exits 2 here, and piping to `tail` masks it — check the errors themselves, not the exit code.
+
+Step 5's call-site patch exists so the *signature change* is not left broken across three tasks; it does not close the Task 10 window.
 
 - [ ] **Step 7: Commit**
 
@@ -3427,9 +3438,9 @@ Two spec items had no task and are now folded in: the `beforeunload` flush (Task
 
 1. **Task 10 → 12:** `useApi.ts` deletes the watchlist HTTP surface, so `useWatchlists.ts` has type errors until Task 12 rewires it.
 2. **Task 12 → 14:** `useWatchlists`'s `Ui` type loses `columnOpen` and `setColumnOpen` is deleted, so `App.vue:123,124,206` are broken until Task 14 rewrites `App.vue`. Task 12's verification asserts the errors are *confined to `App.vue`* rather than claiming a clean typecheck.
-3. **Task 11:** `useExplorer` gains a required `isActive` parameter. Task 11 Step 5 patches `App.vue`'s single call site with a temporary `() => true` so the tree typechecks clean at the end of that task rather than staying broken across three.
+3. **Task 11:** `useExplorer` gains a required `isActive` parameter. Task 11 Step 5 patches `App.vue`'s single call site with a temporary `() => true` so that *signature change* is not left broken across three tasks. It does **not** close window #1 — `useWatchlists.ts` still fails until Task 12.
 
-Task 14 Step 7 is the first point at which `vue-tsc -b` is clean with the final shapes in place.
+**Only Task 14 Step 7 may demand a clean `vue-tsc -b`.** Tasks 10–13 each verify that errors are *confined to the expected file* instead. An earlier draft of Task 11 asked for a clean typecheck and contradicted window #1; a verification gate caught it. When a task's stated expectation conflicts with this list, this list wins.
 
 **Prerequisites that are easy to miss.** `./scripts/build-sidecar.sh` must have run before *any* `cargo` command (Tasks 4–8, 15) because `tauri_build::build()` errors on a missing `externalBin`. And Task 0 must run first, or four test files cannot execute and three config edits are silently discarded.
 
