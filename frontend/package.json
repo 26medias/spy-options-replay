@@ -11,6 +11,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2.11.1",
     "@vueuse/core": "^11.0.0",
     "lightweight-charts": "^5.0.0",
     "vue": "^3.5.0"
