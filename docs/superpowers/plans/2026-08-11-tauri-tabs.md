@@ -2693,6 +2693,8 @@ export type TabState = ReplayTabState | WatchlistTabState;
 export type Tab = { id: string; kind: TabKind; state: TabState };
 
 const DEBOUNCE_MS = 400;
+/** Consecutive failed writes for one tab before we stop retrying it. */
+const MAX_WRITE_RETRIES = 5;
 const ACTIVE_KEY = 'active_tab_id';
 
 function defaultsFor(kind: TabKind): TabState {
@@ -2734,10 +2736,22 @@ export const useTabs = createGlobalState(() => {
 	const chains = new Map<string, Promise<unknown>>();
 	const retries = new Map<string, number>();
 
+	/**
+	 * Cancels the pending timer ONLY. It must not clear the retry counter:
+	 * schedulePersist() calls this first, so clearing here resets the budget on
+	 * every retry and the cap becomes unreachable — a broken DB then retries
+	 * forever. (Measured at 100 attempts in 120s where 6 is correct.)
+	 */
 	function cancelPending(id: string) {
 		const t = timers.get(id);
 		if (t) { clearTimeout(t); timers.delete(id); }
+	}
+
+	/** Drops every trace of a tab — used on close. */
+	function forget(id: string) {
+		cancelPending(id);
 		retries.delete(id);
+		chains.delete(id);
 	}
 
 	function write(id: string): Promise<unknown> {
@@ -2755,14 +2769,19 @@ export const useTabs = createGlobalState(() => {
 		cancelPending(id);
 		timers.set(id, setTimeout(() => {
 			timers.delete(id);
-			void write(id).catch((e) => {
-				// Capped backoff, not a flat 400ms forever: a permanently broken
-				// DB would otherwise spin at 2.5 writes/sec with console spam.
-				const n = (retries.get(id) ?? 0) + 1;
-				retries.set(id, n);
-				console.error(`tab state write failed (attempt ${n})`, e);
-				if (n <= 5) setTimeout(() => schedulePersist(id), DEBOUNCE_MS * 2 ** n);
-			});
+			void write(id)
+				.then(() => { retries.delete(id); })   // a good write restores the budget
+				.catch((e) => {
+					// Capped backoff, not a flat 400ms forever: a permanently broken
+					// DB would otherwise spin at 2.5 writes/sec with console spam.
+					const n = (retries.get(id) ?? 0) + 1;
+					retries.set(id, n);
+					console.error(`tab state write failed (attempt ${n})`, e);
+					if (n <= MAX_WRITE_RETRIES) {
+						// Tracked in `timers` so close and flush can cancel it.
+						timers.set(id, setTimeout(() => schedulePersist(id), DEBOUNCE_MS * 2 ** n));
+					}
+				});
 		}, DEBOUNCE_MS));
 	}
 
@@ -2814,7 +2833,7 @@ export const useTabs = createGlobalState(() => {
 	}
 
 	async function closeTab(id: string) {
-		cancelPending(id);
+		forget(id);
 		const idx = tabs.value.findIndex((t) => t.id === id);
 		if (idx === -1) return;
 		const remaining = tabs.value.filter((t) => t.id !== id);

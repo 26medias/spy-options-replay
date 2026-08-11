@@ -133,4 +133,54 @@ describe('useTabs', () => {
         expect(spy).not.toHaveBeenCalled();   // pending write cancelled by close
         vi.useRealTimers();
     });
+
+    it('stops retrying a permanently failing write instead of looping forever', async () => {
+        // Regression gate. The first implementation cleared the retry counter from
+        // cancelPending(), which schedulePersist() calls first — so every retry reset
+        // its own budget and the cap was unreachable. A broken DB then spun forever.
+        vi.useFakeTimers();
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        const spy = vi.spyOn(desktop, 'tabsUpdateState').mockRejectedValue(new Error('db down'));
+        const t = useTabs();
+        await t.init();
+        const id = t.tabs.value[0].id;
+
+        t.patchState(id, { symbol: 'AAPL' });
+        // Far longer than the whole backoff ladder (400·2¹…2⁵ ≈ 25s).
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        // 1 initial attempt + MAX_WRITE_RETRIES (5) = 6, then it gives up.
+        expect(spy).toHaveBeenCalledTimes(6);
+
+        // And it stays given up rather than resuming on its own.
+        spy.mockClear();
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(spy).not.toHaveBeenCalled();
+        vi.useRealTimers();
+    });
+
+    it('restores the retry budget after a write succeeds', async () => {
+        vi.useFakeTimers();
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        const spy = vi.spyOn(desktop, 'tabsUpdateState')
+            .mockRejectedValueOnce(new Error('transient'))
+            .mockResolvedValue(undefined);
+        const t = useTabs();
+        await t.init();
+        const id = t.tabs.value[0].id;
+
+        t.patchState(id, { symbol: 'AAPL' });
+        await vi.advanceTimersByTimeAsync(5_000);   // fail once, then succeed
+        expect(spy).toHaveBeenCalledTimes(2);
+
+        // A later permanent outage gets a full budget again, not a depleted one.
+        spy.mockClear();
+        spy.mockRejectedValue(new Error('db down'));
+        t.patchState(id, { symbol: 'MSFT' });
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(spy).toHaveBeenCalledTimes(6);
+        vi.useRealTimers();
+    });
 });
