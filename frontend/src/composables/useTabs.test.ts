@@ -1,0 +1,136 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+vi.mock('../lib/time', async (orig) => ({
+    ...(await orig<typeof import('../lib/time')>()),
+    maxAvailableDate: () => '2026-08-07',
+}));
+
+async function fresh() {
+    vi.resetModules();
+    localStorage.clear();
+    delete (globalThis as Record<string, unknown>).__TAURI_INTERNALS__;
+    return import('./useTabs');
+}
+
+describe('useTabs', () => {
+    beforeEach(() => localStorage.clear());
+
+    it('creates a default replay tab when the store is empty', async () => {
+        const { useTabs } = await fresh();
+        const t = useTabs();
+        await t.init();
+        expect(t.status.value).toBe('ready');
+        expect(t.tabs.value).toHaveLength(1);
+        expect(t.tabs.value[0].kind).toBe('replay');
+        expect(t.activeId.value).toBe(t.tabs.value[0].id);
+    });
+
+    it('creates NOTHING when the store errors', async () => {
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        vi.spyOn(desktop, 'tabsList').mockRejectedValueOnce(new Error('db down'));
+        const t = useTabs();
+        await t.init();
+        expect(t.status.value).toBe('error');
+        expect(t.tabs.value).toHaveLength(0);
+    });
+
+    it('clamps a persisted future date to the last available date', async () => {
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        await desktop.tabsCreate('a', 'replay', JSON.stringify({ symbol: 'SPY', date: '2099-01-01' }));
+        const t = useTabs();
+        await t.init();
+        expect((t.tabs.value[0].state as { date: string }).date).toBe('2026-08-07');
+    });
+
+    it('backfills missing fields from defaults', async () => {
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        await desktop.tabsCreate('a', 'replay', JSON.stringify({ symbol: 'QQQ' }));
+        const t = useTabs();
+        await t.init();
+        const s = t.tabs.value[0].state as { symbol: string; timeframe: string };
+        expect(s.symbol).toBe('QQQ');
+        expect(s.timeframe).toBe('minute');
+    });
+
+    it('keeps a tab whose state is unparseable, hydrating from defaults', async () => {
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        await desktop.tabsCreate('a', 'replay', 'not json{');
+        const t = useTabs();
+        await t.init();
+        expect(t.tabs.value).toHaveLength(1);
+        expect((t.tabs.value[0].state as { symbol: string }).symbol).toBe('SPY');
+    });
+
+    it('activates the right-hand neighbour when the active tab closes', async () => {
+        const { useTabs } = await fresh();
+        const t = useTabs();
+        await t.init();
+        const a = t.tabs.value[0].id;
+        const b = await t.createTab('replay');
+        const c = await t.createTab('replay');
+        t.setActive(b);
+        await t.closeTab(b);
+        expect(t.activeId.value).toBe(c);
+        expect(t.tabs.value.map((x) => x.id)).toEqual([a, c]);
+    });
+
+    it('activates the left-hand neighbour when the last tab closes', async () => {
+        const { useTabs } = await fresh();
+        const t = useTabs();
+        await t.init();
+        const a = t.tabs.value[0].id;
+        const b = await t.createTab('replay');
+        t.setActive(b);
+        await t.closeTab(b);
+        expect(t.activeId.value).toBe(a);
+    });
+
+    it('replaces the final tab with a fresh default rather than going tabless', async () => {
+        const { useTabs } = await fresh();
+        const t = useTabs();
+        await t.init();
+        const only = t.tabs.value[0].id;
+        await t.closeTab(only);
+        expect(t.tabs.value).toHaveLength(1);
+        expect(t.tabs.value[0].id).not.toBe(only);
+        expect(t.activeId.value).toBe(t.tabs.value[0].id);
+    });
+
+    it('derives titles from kind and state', async () => {
+        const { useTabs } = await fresh();
+        const t = useTabs();
+        await t.init();
+        expect(t.title(t.tabs.value[0])).toBe('▶ SPY');
+        const w = await t.createTab('watchlist');
+        expect(t.title(t.tabs.value.find((x) => x.id === w)!)).toBe('☰ Watchlist');
+    });
+
+    it('coalesces rapid patches into one write and cancels it on close', async () => {
+        vi.useFakeTimers();
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        const spy = vi.spyOn(desktop, 'tabsUpdateState');
+        const t = useTabs();
+        await t.init();
+        const id = t.tabs.value[0].id;
+
+        t.patchState(id, { symbol: 'AAPL' });
+        t.patchState(id, { symbol: 'MSFT' });
+        t.patchState(id, { symbol: 'NVDA' });
+        expect(spy).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(400);
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(spy.mock.calls[0][1]).symbol).toBe('NVDA');
+
+        spy.mockClear();
+        t.patchState(id, { symbol: 'TSLA' });
+        await t.closeTab(id);
+        await vi.advanceTimersByTimeAsync(400);
+        expect(spy).not.toHaveBeenCalled();   // pending write cancelled by close
+        vi.useRealTimers();
+    });
+});

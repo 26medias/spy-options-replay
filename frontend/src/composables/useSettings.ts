@@ -26,7 +26,7 @@ export interface Settings {
     replay:    ReplaySettings;
 }
 
-const DEFAULTS: Settings = {
+export const DEFAULTS: Settings = {
     symbol:    'SPY',
     date:      todayISO(),
     timeframe: 'minute',
@@ -36,6 +36,15 @@ const DEFAULTS: Settings = {
     showMc:    true,
     replay:    { enabled: false, speedSec: 2.0 },
 };
+
+export interface ReplayTabState extends Settings {
+    /** Was global UI state in `findata.watchlist-ui`; now per tab. */
+    watchlistOpen: boolean;
+}
+export interface WatchlistTabState { name: string }
+
+export const REPLAY_DEFAULTS: ReplayTabState = { ...DEFAULTS, watchlistOpen: false };
+export const WATCHLIST_DEFAULTS: WatchlistTabState = { name: 'Watchlist' };
 
 export function useSettings() {
     // useStorage gives us a reactive ref auto-synced to localStorage.
