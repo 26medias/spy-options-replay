@@ -597,17 +597,22 @@ watch(() => props.timeframe, () => {
 
 // `v-show` sets display:none on a hidden tab, so its container is 0x0 and
 // `autoSize`'s ResizeObserver either never fires or records 0x0. Resize the
-// window with this tab in the background and it comes back collapsed, so
-// re-apply real dimensions the moment it is shown again.
+// window with this tab in the background and it comes back collapsed, so force
+// a re-measure the moment it is shown again.
+//
+// It has to be done by cycling `autoSize` rather than by passing width/height:
+// lightweight-charts ignores explicit sizes while autoSize is on, logging
+// "You should turn autoSize off explicitly before specifying sizes"
+// (lightweight-charts.development.mjs:10835). Turning it off with the real
+// dimensions and back on re-attaches the observer against a laid-out element.
 watch(() => props.isActive, async (active) => {
     if (!active) return;
     await nextTick();   // let display:none lift so offsetWidth is real
     const el = container.value;
-    if (!chart || !el) return;
-    if (el.offsetWidth > 0) {
-        chart.applyOptions({ width: el.offsetWidth, height: el.offsetHeight });
-        updateOverlayLines();
-    }
+    if (!chart || !el || el.offsetWidth === 0) return;
+    chart.applyOptions({ autoSize: false, width: el.offsetWidth, height: el.offsetHeight });
+    chart.applyOptions({ autoSize: true });
+    updateOverlayLines();
 });
 </script>
 
