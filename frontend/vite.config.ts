@@ -8,8 +8,9 @@ export default defineConfig({
         port: 5173,
     },
     test: {
-        // Pure-TS tests only — no JSDOM environment needed.
-        environment: 'node',
+        // jsdom, not node: useDesktop's browser-fallback store and useTabs are
+        // localStorage-backed, and Node does not expose localStorage.
+        environment: 'jsdom',
         include: ['src/**/*.test.ts'],
     },
 });
