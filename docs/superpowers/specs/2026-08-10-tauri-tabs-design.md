@@ -510,19 +510,17 @@ needs `tauri driver` + `WebKitWebDriver`, which is out of scope this phase.
 
 ## Migration
 
-### Pre-flight: localStorage (do this first, before deleting `deploy.sh`)
+### localStorage: nothing to migrate (confirmed 2026-08-11)
 
-Under the old dual-deploy model the Cloud Function had **no database**, so
-watchlists created in the deployed web app live only in that origin's
-`localStorage` under `findata.watchlists`. The Tauri webview is a different origin
-and will never read it, and retiring the web target removes the last way to reach
-it.
+Under the old dual-deploy model the Cloud Function had no database, so watchlists
+created in the *deployed* web app would have lived only in that origin's
+`localStorage` under `findata.watchlists` — unreachable from the Tauri webview,
+which is a different origin. **The user has confirmed the deployed instance was
+never used for watchlists**, so Postgres holds the only copy and no export step is
+needed.
 
-**Before any deletion:** open the deployed app, and if
-`localStorage['findata.watchlists']` is non-empty, export it to a JSON file for
-import alongside the Postgres rows. `findata.watchlist-ui` and `findata.settings`
-are not migrated — column/collapse prefs and the last symbol reset once,
-deliberately.
+`findata.watchlist-ui` and `findata.settings` are deliberately not migrated —
+column/collapse prefs and the last symbol reset once.
 
 ### Postgres → SQLite
 
