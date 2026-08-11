@@ -2,6 +2,7 @@
 
 mod db;
 mod tabs;
+mod watchlists;
 
 fn main() {
     tauri::Builder::default()
