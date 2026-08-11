@@ -99,3 +99,18 @@ export const createWatchlist = (name: string) => send<Watchlist>('POST', '/watch
 export const updateWatchlist = (id: string, patch: { name?: string; symbols?: string[] }) =>
     send<Watchlist>('PATCH', `/watchlists/${id}`, patch);
 export const deleteWatchlist = (id: string) => send<void>('DELETE', `/watchlists/${id}`);
+
+export type NewsArticle = {
+    id: string;
+    title: string;
+    publisher: string | null;
+    publishedUtc: string;
+    url: string;
+    tickers: string[];
+    imageUrl: string | null;
+    description: string | null;
+};
+
+export function fetchNews(symbol: string, limit = 20): Promise<NewsArticle[]> {
+    return get<NewsArticle[]>(`/news?symbol=${encodeURIComponent(symbol)}&limit=${limit}`);
+}

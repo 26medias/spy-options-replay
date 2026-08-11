@@ -88,6 +88,26 @@ export function maxAvailableDate(): string {
     return previousTradingDay(today);        // Sat/Sun → last Friday
 }
 
+/**
+ * Compact "x ago" for an ISO timestamp, relative to `now` (default: real now).
+ * News is live, so this is always vs the wall clock — not the replay date.
+ */
+export function timeAgo(iso: string, now: number = Date.now()): string {
+    const then = new Date(iso).getTime();
+    if (Number.isNaN(then)) return '';
+    const sec = Math.max(0, Math.floor((now - then) / 1000));
+    if (sec < 60) return `${sec}s ago`;
+    const min = Math.floor(sec / 60);
+    if (min < 60) return `${min}m ago`;
+    const hr = Math.floor(min / 60);
+    if (hr < 24) return `${hr}h ago`;
+    const day = Math.floor(hr / 24);
+    if (day < 30) return `${day}d ago`;
+    const mon = Math.floor(day / 30);
+    if (mon < 12) return `${mon}mo ago`;
+    return `${Math.floor(day / 365)}y ago`;
+}
+
 /** YYYY-MM-DD one calendar year before `dateStr` (defaults to today). */
 export function oneYearAgo(dateStr: string = todayISO()): string {
     const [y, m, d] = dateStr.split('-').map(Number);

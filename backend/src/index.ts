@@ -11,6 +11,7 @@ import { option } from './routes/option.js';
 import { marketcycle } from './routes/marketcycle.js';
 import { quotes } from './routes/quotes.js';
 import { watchlists } from './routes/watchlists.js';
+import { news } from './routes/news.js';
 import { closePool } from './lib/db.js';
 
 export const app = new Hono();
@@ -26,6 +27,7 @@ app.route('/expiry', expiry);
 app.route('/strikes', strikes);
 app.route('/option', option);
 app.route('/marketcycle', marketcycle);
+app.route('/news', news);
 app.route('/quotes', quotes);
 app.route('/watchlists', watchlists);
 

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount } from 'vue';
+import { ref, onMounted, onBeforeUnmount } from 'vue';
 import TopBar from './components/TopBar.vue';
 import ChartStack from './components/ChartStack.vue';
 import EntryPanel from './components/EntryPanel.vue';
 import StatsPanel from './components/StatsPanel.vue';
 import TradesTable from './components/TradesTable.vue';
 import WatchlistPanel from './components/WatchlistPanel.vue';
+import NewsModal from './components/NewsModal.vue';
 import { useSettings, type Timeframe, type ContractType } from './composables/useSettings';
 import { useExplorer } from './composables/useExplorer';
 import { useWatchlists } from './composables/useWatchlists';
@@ -14,6 +15,7 @@ import { maxAvailableDate } from './lib/time';
 const settings = useSettings();
 const explorer = useExplorer(() => settings.value);
 const watchlists = useWatchlists();
+const newsOpen = ref(false);
 
 function isEditableTarget(el: Element | null): boolean {
     if (!el) return false;
@@ -120,6 +122,7 @@ function onBeginReplayTrade(t: ContractType) {
             :can-play="explorer.underlyingBars.value.length > 0"
             :watchlist-open="watchlists.ui.value.columnOpen"
             @update:watchlist-open="watchlists.setColumnOpen"
+            @open-news="newsOpen = true"
             @clear-error="explorer.errorMsg.value = null"
             @update:date="setDate"
             @update:symbol="setSymbol"
@@ -206,6 +209,12 @@ function onBeginReplayTrade(t: ContractType) {
                 @select-symbol="setSymbol"
             />
         </main>
+
+        <NewsModal
+            :open="newsOpen"
+            :symbol="settings.symbol"
+            @close="newsOpen = false"
+        />
     </div>
 </template>
 

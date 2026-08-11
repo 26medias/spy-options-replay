@@ -26,6 +26,7 @@ const emit = defineEmits<{
     'replay-toggle-play':    [];
     'replay-restart':        [];
     'update:watchlist-open': [v: boolean];
+    'open-news':             [];
 }>();
 
 // Computed at component setup. The cutoff (10pm ET) is rare enough to justify
@@ -132,6 +133,12 @@ function navigate(direction: -1 | 1) {
             title="Toggle watchlist column"
             @click="emit('update:watchlist-open', !watchlistOpen)"
         >Watch</button>
+
+        <button
+            class="tog"
+            title="Latest news for this symbol"
+            @click="emit('open-news')"
+        >News</button>
 
         <button
             class="tog replay-btn"
