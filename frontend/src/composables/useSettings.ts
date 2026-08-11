@@ -1,4 +1,3 @@
-import { useStorage } from '@vueuse/core';
 import { todayISO } from '../lib/time';
 
 export type Timeframe    = 'minute' | 'daily';
@@ -45,11 +44,3 @@ export interface WatchlistTabState { name: string }
 
 export const REPLAY_DEFAULTS: ReplayTabState = { ...DEFAULTS, watchlistOpen: false };
 export const WATCHLIST_DEFAULTS: WatchlistTabState = { name: 'Watchlist' };
-
-export function useSettings() {
-    // useStorage gives us a reactive ref auto-synced to localStorage.
-    // mergeDefaults: true backfills missing fields when loading older shapes.
-    return useStorage<Settings>('findata.settings', DEFAULTS, localStorage, {
-        mergeDefaults: true,
-    });
-}

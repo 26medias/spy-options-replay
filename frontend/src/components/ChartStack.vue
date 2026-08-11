@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
+import { onMounted, onBeforeUnmount, nextTick, ref, watch } from 'vue';
 import {
     createChart,
     CandlestickSeries,
@@ -64,6 +64,8 @@ const props = defineProps<{
     canSelectEntry: boolean;
     /** Bumped by useExplorer on a fresh fetch — triggers a one-time refit. */
     dataVersion: number;
+    /** False while this tab is hidden behind `v-show` (display: none). */
+    isActive: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -591,6 +593,21 @@ watch(() => props.showVolume, () => {
 
 watch(() => props.timeframe, () => {
     rebuildChart(false);
+});
+
+// `v-show` sets display:none on a hidden tab, so its container is 0x0 and
+// `autoSize`'s ResizeObserver either never fires or records 0x0. Resize the
+// window with this tab in the background and it comes back collapsed, so
+// re-apply real dimensions the moment it is shown again.
+watch(() => props.isActive, async (active) => {
+    if (!active) return;
+    await nextTick();   // let display:none lift so offsetWidth is real
+    const el = container.value;
+    if (!chart || !el) return;
+    if (el.offsetWidth > 0) {
+        chart.applyOptions({ width: el.offsetWidth, height: el.offsetHeight });
+        updateOverlayLines();
+    }
 });
 </script>
 

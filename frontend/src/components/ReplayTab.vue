@@ -1,0 +1,211 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import TopBar from './TopBar.vue';
+import ChartStack from './ChartStack.vue';
+import EntryPanel from './EntryPanel.vue';
+import StatsPanel from './StatsPanel.vue';
+import TradesTable from './TradesTable.vue';
+import WatchlistPanel from './WatchlistPanel.vue';
+import NewsModal from './NewsModal.vue';
+import { useExplorer } from '../composables/useExplorer';
+import { useWatchlists } from '../composables/useWatchlists';
+import { useTabs, type Tab } from '../composables/useTabs';
+import type { ReplayTabState } from '../composables/useSettings';
+import type { Timeframe, ContractType } from '../composables/useSettings';
+
+const props = defineProps<{ tab: Tab; isActive: boolean }>();
+
+const tabs = useTabs();
+const watchlists = useWatchlists();
+const settings = computed(() => props.tab.state as ReplayTabState);
+const explorer = useExplorer(() => settings.value, () => props.isActive);
+const newsOpen = ref(false);
+
+function patch(partial: Partial<ReplayTabState>) {
+    tabs.patchState(props.tab.id, partial);
+}
+
+// Lazy first load: a restored tab fetches on first activation, not at boot.
+// Six tabs loading eagerly would be six concurrent bursts (marketcycle alone is
+// three upstream calls each) through one single-threaded sidecar.
+let loadedOnce = false;
+watch(() => props.isActive, (active) => {
+    if (active && !loadedOnce) {
+        loadedOnce = true;
+        void explorer.loadUnderlying();
+    }
+}, { immediate: true });
+
+function setDate(v: string) { if (v) { patch({ date: v }); void explorer.loadUnderlying(); } }
+function setSymbol(v: string) { if (v) { patch({ symbol: v }); void explorer.loadUnderlying(); } }
+function setTimeframe(v: Timeframe) {
+    explorer.underlyingBars.value = [];
+    explorer.entry.value = null;
+    explorer.mc.value = null;
+    patch({
+        timeframe: v,
+        // Replay is minute-only: switching to daily must clear it.
+        replay: v === 'daily'
+            ? { ...settings.value.replay, enabled: false }
+            : settings.value.replay,
+    });
+    void explorer.loadUnderlying();
+}
+function setReplayEnabled(v: boolean) { patch({ replay: { ...settings.value.replay, enabled: v } }); }
+function setReplaySpeed(v: number) { patch({ replay: { ...settings.value.replay, speedSec: v } }); }
+function onSetType(t: ContractType) { explorer.setType(t); patch({ ctype: t }); }
+function onBeginReplayTrade(t: ContractType) { explorer.beginReplayTrade(t); patch({ ctype: t }); }
+
+// The remaining four handlers today's TopBar template binds (App.vue:130-135).
+function setShowPrice(v: boolean)  { patch({ showPrice: v }); }
+function setShowVolume(v: boolean) { patch({ showVolume: v }); }
+function setShowMc(v: boolean)     { patch({ showMc: v }); }
+function toggleReplayPlay()        { explorer.playing.value = !explorer.playing.value; }
+
+// `settings` is exposed as a GETTER, not the computed itself: defineExpose runs
+// its payload through proxyRefs, so a top-level ref is unwrapped on the parent
+// side and `inst.settings.value` would be undefined. `explorer` is unaffected —
+// it is a plain object whose nested refs survive, which is what makes this trap
+// easy to miss.
+defineExpose({ explorer, getSettings: () => settings.value });
+</script>
+
+<template>
+    <div class="replay-tab">
+        <TopBar
+            :settings="settings"
+            :loading="explorer.loading.value"
+            :error-msg="explorer.errorMsg.value"
+            :playing="explorer.playing.value"
+            :at-replay-end="explorer.atReplayEnd.value"
+            :can-play="explorer.underlyingBars.value.length > 0"
+            :watchlist-open="settings.watchlistOpen"
+            @update:watchlist-open="(v) => patch({ watchlistOpen: v })"
+            @open-news="newsOpen = true"
+            @clear-error="explorer.errorMsg.value = null"
+            @update:date="setDate"
+            @update:symbol="setSymbol"
+            @update:timeframe="setTimeframe"
+            @update:show-price="setShowPrice"
+            @update:show-volume="setShowVolume"
+            @update:show-mc="setShowMc"
+            @update:replay-enabled="setReplayEnabled"
+            @update:replay-speed="setReplaySpeed"
+            @replay-toggle-play="toggleReplayPlay"
+            @replay-restart="explorer.restart"
+        />
+
+        <main class="main">
+            <ChartStack
+                :underlying-bars="explorer.visibleUnderlyingBars.value"
+                :entry="explorer.entry.value"
+                :selected-trade="explorer.selectedTrade.value"
+                :strike="explorer.strike.value"
+                :opt-bars="explorer.visibleOptBars.value"
+                :entry-opt-price="explorer.entryOptPrice.value"
+                :mc="explorer.visibleMc.value"
+                :timeframe="settings.timeframe"
+                :show-price="settings.showPrice"
+                :show-volume="settings.showVolume"
+                :show-mc="settings.showMc"
+                :can-select-entry="!settings.replay.enabled"
+                :data-version="explorer.dataVersion.value"
+                :is-active="isActive"
+                @select-entry="explorer.selectEntry"
+                @hover-price="explorer.setHoverPrice"
+            />
+            <aside class="sidebar">
+                <EntryPanel
+                    v-if="settings.replay.enabled || explorer.entry.value"
+                    :entry="explorer.entry.value"
+                    :ctype="explorer.ctype.value"
+                    :strikes="explorer.strikes.value"
+                    :strike="explorer.strike.value"
+                    :entry-opt-price="explorer.entryOptPrice.value"
+                    :timeframe="settings.timeframe"
+                    :replay-mode="settings.replay.enabled"
+                    :position-open="explorer.activeTradeId.value !== null"
+                    :current-ts-sec="explorer.currentReplayBar.value ? Math.floor(explorer.currentReplayBar.value.t / 1000) : null"
+                    :current-spy-price="explorer.currentReplayBar.value?.c ?? null"
+                    @begin-trade="onBeginReplayTrade"
+                    @set-type="onSetType"
+                    @select-strike="explorer.selectStrike"
+                    @confirm-trade="explorer.confirmReplayTrade"
+                />
+                <StatsPanel
+                    v-if="
+                        explorer.entryOptPrice.value !== null &&
+                        explorer.entry.value &&
+                        (!settings.replay.enabled || explorer.activeTradeId.value !== null)
+                    "
+                    :ticker="explorer.ticker.value"
+                    :expiry="explorer.expiry.value"
+                    :entry-opt-price="explorer.entryOptPrice.value"
+                    :entry-ts-sec="explorer.entry.value.tsSec"
+                    :opt-bars="explorer.optBars.value"
+                    :visible-opt-bars="explorer.visibleOptBars.value"
+                    :hover-price="explorer.hoverPrice.value"
+                    :n-contracts="explorer.nContracts.value"
+                    :capital="explorer.capital.value"
+                    :timeframe="settings.timeframe"
+                    :closable="settings.replay.enabled && explorer.activeTradeId.value !== null"
+                    @close="explorer.closeReplayTrade"
+                />
+                <TradesTable
+                    v-if="settings.replay.enabled || explorer.trades.value.length"
+                    :trades="explorer.trades.value"
+                    :selected-id="explorer.selectedTradeId.value"
+                    @clear="explorer.clearTrades"
+                    @select="explorer.selectTrade"
+                />
+                <div v-if="!settings.replay.enabled && !explorer.entry.value" class="placeholder">
+                    click a candle to set entry
+                </div>
+            </aside>
+            <WatchlistPanel
+                v-if="settings.watchlistOpen"
+                :wl="watchlists"
+                :current-symbol="settings.symbol"
+                :is-active="isActive"
+                @select-symbol="setSymbol"
+            />
+        </main>
+
+        <NewsModal
+            :open="newsOpen"
+            :symbol="settings.symbol"
+            @close="newsOpen = false"
+        />
+    </div>
+</template>
+
+<style scoped>
+/* App.vue's .app is a column flexbox at height:100%, and .main relies on
+   flex:1 — without these the chart pane collapses to zero height. */
+.replay-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.main { flex: 1; display: flex; min-height: 0; padding: 12px; gap: 10px; }
+.sidebar { width: 340px; flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; }
+.placeholder {
+    flex: 1; background: var(--surface);
+    border: 1px dashed var(--border); border-radius: var(--r);
+    display: grid; place-items: center; color: var(--text-dimmer); padding: 28px 14px; text-align: center;
+}
+
+@media (max-width: 1023px) {
+    .main {
+        flex-direction: column;
+        overflow-y: auto;
+        padding: 8px;
+        gap: 8px;
+    }
+    .sidebar {
+        width: 100%;
+        flex-shrink: 0;
+        overflow: visible;
+    }
+    .placeholder {
+        min-height: 80px;
+        flex: none;
+    }
+}
+</style>
