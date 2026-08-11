@@ -13,7 +13,7 @@ import { useWatchlists } from './composables/useWatchlists';
 import { maxAvailableDate } from './lib/time';
 
 const settings = useSettings();
-const explorer = useExplorer(() => settings.value);
+const explorer = useExplorer(() => settings.value, () => true);
 const watchlists = useWatchlists();
 const newsOpen = ref(false);
 

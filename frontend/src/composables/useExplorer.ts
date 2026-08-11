@@ -39,12 +39,18 @@ export interface TradeRecord {
     pnlPct: number | null;
 }
 
-let strikesSeq = 0;
-let optionSeq = 0;
-let underlyingSeq = 0;
-let tradeSeq = 0;
+export function useExplorer(settings: () => Settings, isActive: () => boolean) {
+    // Per-instance, NOT module-level: with N live tabs a shared counter means a
+    // fetch in tab B invalidates tab A's in-flight response — and because the
+    // `finally` that clears `loading` is guarded by the same check, tab A is
+    // left with a permanent spinner, no error and no recovery path.
+    let strikesSeq = 0;
+    let optionSeq = 0;
+    let underlyingSeq = 0;
+    // NOT a stale-request guard: a monotonic id suffix for trade records. It is
+    // per-instance only because trade ids need per-tab uniqueness.
+    let tradeSeq = 0;
 
-export function useExplorer(settings: () => Settings) {
     // Underlying chart state
     const underlyingBars = ref<Bar[]>([]);
     const entry = ref<EntryPoint | null>(null);
@@ -150,6 +156,9 @@ export function useExplorer(settings: () => Settings) {
 
     function scheduleTick() {
         clearTimer();
+        // A hidden tab is never unmounted under v-show, so onScopeDispose never
+        // fires and the cursor would keep advancing invisibly.
+        if (!isActive()) return;
         timer = setTimeout(tick, settings().replay.speedSec * 1000);
     }
 
@@ -196,6 +205,14 @@ export function useExplorer(settings: () => Settings) {
     watch(playing, (p) => {
         if (p) scheduleTick();
         else clearTimer();
+    });
+
+    // Suspension is tracked separately from `playing`: watch(playing) and
+    // confirmReplayTrade treat `playing` as user-visible state, so pausing by
+    // setting it false would lose "was playing" across a tab switch.
+    watch(isActive, (active) => {
+        if (active && playing.value) scheduleTick();
+        else if (!active) clearTimer();
     });
 
     // Cleanup on scope disposal (component unmount).
