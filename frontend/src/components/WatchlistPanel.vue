@@ -24,6 +24,17 @@ function priceText(symbol: string): string {
 	const p = q(symbol)?.price;
 	return p == null ? '—' : p.toFixed(2);
 }
+// The pre-market move is the headline change during pre-market (see dayChange), so the "PM"
+// sub-line would only duplicate it — show it only once the regular session is under way, where
+// it reads as the opening gap. The after-hours move always stays in the sub-line.
+function showPM(symbol: string): boolean {
+	const qq = q(symbol);
+	return !!qq && !wl.market.value.earlyHours && preMarket(qq, wl.market.value).value !== null;
+}
+function showAH(symbol: string): boolean {
+	const qq = q(symbol);
+	return !!qq && afterMarket(qq, wl.market.value).value !== null;
+}
 
 function submitNew() {
 	const n = newName.value.trim();
@@ -125,12 +136,12 @@ function confirmDelete(id: string, name: string) {
 							>{{ q(sym) ? dayChange(q(sym)!, wl.market.value).display : '—' }}</span>
 							<button class="icon rm" title="Remove" @click.stop="wl.removeSymbol(w.id, sym)">×</button>
 						</div>
-						<div v-if="q(sym)" class="row-sub">
-							<span v-if="preMarket(q(sym)!, wl.market.value).value !== null">
+						<div v-if="showPM(sym) || showAH(sym)" class="row-sub">
+							<span v-if="showPM(sym)" :class="{ up: preMarket(q(sym)!, wl.market.value).sign > 0, down: preMarket(q(sym)!, wl.market.value).sign < 0 }">
 								PM {{ preMarket(q(sym)!, wl.market.value).display }}
 							</span>
-							<span v-if="afterMarket(q(sym)!, wl.market.value).value !== null">
-								· AH {{ afterMarket(q(sym)!, wl.market.value).display }}
+							<span v-if="showAH(sym)" :class="{ up: afterMarket(q(sym)!, wl.market.value).sign > 0, down: afterMarket(q(sym)!, wl.market.value).sign < 0 }">
+								{{ showPM(sym) ? '· ' : '' }}AH {{ afterMarket(q(sym)!, wl.market.value).display }}
 							</span>
 						</div>
 					</div>
@@ -189,6 +200,8 @@ function confirmDelete(id: string, name: string) {
 .chg.down { color: var(--red, #ef4444); }
 .rm { justify-self: end; }
 .row-sub { font-size: 10px; color: var(--text-dimmer); font-family: var(--mono); padding-left: 2px; }
+.row-sub .up { color: var(--green, #22c55e); }
+.row-sub .down { color: var(--red, #ef4444); }
 
 @media (max-width: 1023px) {
     .watchlist { width: 100%; }

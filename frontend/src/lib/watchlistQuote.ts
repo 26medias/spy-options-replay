@@ -19,6 +19,10 @@ function metric(ratio: number): Metric {
 }
 
 export function dayChange(q: QuoteLike, s: MarketLike): Metric {
+	// Before the opening bell the regular-session open/close aren't published yet (day.o/day.c
+	// come back 0), so the headline change would be a blank dash. Surface the pre-market move
+	// (last print vs prior close) instead — that's the number that matters at this hour.
+	if (s.earlyHours) return preMarket(q, s);
 	const ref = s.market === 'open' ? q.price : q.dayClose;
 	if (ref == null || !q.open) return EMPTY;
 	return metric((ref - q.open) / q.open);

@@ -20,6 +20,14 @@ describe('dayChange', () => {
 		const q: QuoteLike = { price: 100, open: null, prevClose: 99, dayClose: null };
 		expect(dayChange(q, CLOSED)).toMatchObject({ display: '—', sign: 0 });
 	});
+	it('surfaces the pre-market move before the opening bell (no regular-session open yet)', () => {
+		const q: QuoteLike = { price: 102, open: null, prevClose: 100, dayClose: null };
+		expect(dayChange(q, PRE)).toMatchObject({ display: '+2.0%', sign: 1 });
+	});
+	it('is — in pre-market before the first trade (price still at prevClose)', () => {
+		const q: QuoteLike = { price: 100, open: null, prevClose: 100, dayClose: null };
+		expect(dayChange(q, PRE)).toMatchObject({ display: '—', sign: 0 });
+	});
 });
 
 describe('preMarket', () => {
