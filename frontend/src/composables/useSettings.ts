@@ -39,8 +39,20 @@ export const DEFAULTS: Settings = {
 export interface ReplayTabState extends Settings {
     /** Was global UI state in `findata.watchlist-ui`; now per tab. */
     watchlistOpen: boolean;
+    /**
+     * Which watchlist groups this tab shows. `null` = all, `[]` = none, else an
+     * explicit set of ids. Per tab so two replay tabs can watch different sectors;
+     * the store still polls the union across visible tabs on one timer.
+     */
+    watchlistSelectedIds: string[] | null;
 }
 export interface WatchlistTabState { name: string }
 
-export const REPLAY_DEFAULTS: ReplayTabState = { ...DEFAULTS, watchlistOpen: false };
+export const REPLAY_DEFAULTS: ReplayTabState = {
+    ...DEFAULTS,
+    // Open by default: the column is the fastest way to switch symbol, which is
+    // the main thing a replay tab is for.
+    watchlistOpen: true,
+    watchlistSelectedIds: null,
+};
 export const WATCHLIST_DEFAULTS: WatchlistTabState = { name: 'Watchlist' };

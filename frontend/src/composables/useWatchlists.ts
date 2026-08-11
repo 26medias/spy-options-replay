@@ -16,12 +16,14 @@ export const useWatchlists = createGlobalState(() => {
     const visible = useDocumentVisibility();
 
     // ---- UI prefs (app_state, not localStorage) -------------------------------
+    // Which groups are *shown* is per-tab (ReplayTabState.watchlistSelectedIds) so
+    // two replay tabs can watch different sectors. What stays global is genuinely
+    // global: the refresh toggle, and per-group collapse.
     type Ui = {
-        selectedIds: string[] | null; // null = all, [] = none, else explicit
         autoRefresh: boolean;
         collapsed: Record<string, boolean>;
     };
-    const UI_DEFAULTS: Ui = { selectedIds: null, autoRefresh: true, collapsed: {} };
+    const UI_DEFAULTS: Ui = { autoRefresh: true, collapsed: {} };
     const ui = ref<Ui>({ ...UI_DEFAULTS });
 
     void desktop.appStateGet('watchlist_ui').then((raw) => {
@@ -35,37 +37,22 @@ export const useWatchlists = createGlobalState(() => {
     async function load() {
         try {
             watchlists.value = await desktop.watchlistsList();
-            pruneSelection();
         } catch (e) {
             console.error('watchlist load failed', e);
         }
     }
 
-    // ---- selection ------------------------------------------------------------
-    function pruneSelection() {
-        if (ui.value.selectedIds === null) return;
-        const live = new Set(watchlists.value.map((w) => w.id));
-        // Keep an explicit set explicit — an empty [] ("show none") must survive reload,
-        // so do NOT collapse it back to null here.
-        ui.value = { ...ui.value, selectedIds: ui.value.selectedIds.filter((id) => live.has(id)) };
-    }
-    const selectedLists = computed<Watchlist[]>(() => {
-        const sel = ui.value.selectedIds;
-        if (sel === null) return watchlists.value;
-        const set = new Set(sel);
+    /**
+     * Resolves a tab's selection against the live lists. `null` = all. Ids that no
+     * longer exist are simply not returned, so a deleted list needs no cross-tab
+     * pruning pass — every tab's stale id is inert on read.
+     */
+    function listsFor(selectedIds: string[] | null): Watchlist[] {
+        if (selectedIds === null) return watchlists.value;
+        const set = new Set(selectedIds);
         return watchlists.value.filter((w) => set.has(w.id));
-    });
-    const symbolUnion = computed<string[]>(() => {
-        const s = new Set<string>();
-        for (const w of selectedLists.value) for (const sym of w.symbols) s.add(sym);
-        return [...s];
-    });
-    function toggleSelected(id: string) {
-        const cur = ui.value.selectedIds ?? watchlists.value.map((w) => w.id);
-        const set = new Set(cur);
-        set.has(id) ? set.delete(id) : set.add(id);
-        ui.value = { ...ui.value, selectedIds: [...set] };
     }
+
     function toggleCollapsed(id: string) {
         ui.value = { ...ui.value, collapsed: { ...ui.value.collapsed, [id]: !ui.value.collapsed[id] } };
     }
@@ -98,9 +85,7 @@ export const useWatchlists = createGlobalState(() => {
         try { w = await desktop.watchlistsCreate(clean); }
         catch (e) { console.error('create failed', e); return; }
         watchlists.value = [...watchlists.value, w];
-        if (ui.value.selectedIds !== null) {
-            ui.value = { ...ui.value, selectedIds: [...ui.value.selectedIds, w.id] };
-        }
+        return w.id;   // the creating tab adds it to its own selection
     }
     function renameList(id: string, name: string) {
         const clean = name.trim();
@@ -110,10 +95,8 @@ export const useWatchlists = createGlobalState(() => {
     }
     function removeList(id: string) {
         watchlists.value = watchlists.value.filter((w) => w.id !== id);
-        if (ui.value.selectedIds !== null) {
-            // Preserve explicit-empty ("show none"); pruning to [] is not a collapse to null.
-            ui.value = { ...ui.value, selectedIds: ui.value.selectedIds.filter((x) => x !== id) };
-        }
+        // No cross-tab selection pruning: listsFor() filters against live lists, so
+        // a stale id left in some other tab's state is inert.
         if (ui.value.collapsed[id] !== undefined) {
             const c = { ...ui.value.collapsed }; delete c[id];
             ui.value = { ...ui.value, collapsed: c };
@@ -138,17 +121,34 @@ export const useWatchlists = createGlobalState(() => {
     }
 
     // ---- refresh loop (one predicate, one recursive timer) --------------------
-    // The store is a singleton serving N panels, so "is anything showing me?"
-    // is a count, not a boolean.
-    const visibleCount = ref(0);
-    function registerVisible(): () => void {
-        visibleCount.value++;
+    // The store is a singleton serving N panels with DIFFERENT selections, so each
+    // visible panel registers the symbols it needs and we poll the union on one
+    // timer. A count alone is not enough any more: it would tell us something is
+    // watching but not what.
+    let consumerSeq = 0;
+    const consumers = ref(new Map<number, () => string[]>());
+
+    function registerConsumer(symbols: () => string[]): () => void {
+        const key = ++consumerSeq;
+        consumers.value = new Map(consumers.value).set(key, symbols);
         let done = false;
-        return () => { if (!done) { done = true; visibleCount.value--; } };
+        return () => {
+            if (done) return;
+            done = true;
+            const next = new Map(consumers.value);
+            next.delete(key);
+            consumers.value = next;
+        };
     }
 
+    const symbolUnion = computed<string[]>(() => {
+        const s = new Set<string>();
+        for (const get of consumers.value.values()) for (const sym of get()) s.add(sym);
+        return [...s];
+    });
+
     const shouldPoll = computed(() =>
-        visibleCount.value > 0 && ui.value.autoRefresh && visible.value === 'visible');
+        consumers.value.size > 0 && ui.value.autoRefresh && visible.value === 'visible');
     let timer: ReturnType<typeof setTimeout> | null = null;
     function clearTimer() { if (timer) { clearTimeout(timer); timer = null; } }
 
@@ -187,8 +187,8 @@ export const useWatchlists = createGlobalState(() => {
 
     return {
         watchlists, quotes, market, ui,
-        selectedLists, symbolUnion,
+        symbolUnion, listsFor,
         createList, renameList, removeList, addSymbol, removeSymbol,
-        toggleSelected, toggleCollapsed, setAutoRefresh, registerVisible,
+        toggleCollapsed, setAutoRefresh, registerConsumer,
     };
 });

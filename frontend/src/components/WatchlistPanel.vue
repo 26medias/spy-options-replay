@@ -8,17 +8,37 @@ const props = defineProps<{
     wl: ReturnType<typeof useWatchlists>;
     currentSymbol: string;
     isActive: boolean;
+    /** Owned by the tab. null = all groups, [] = none, else explicit ids. */
+    selectedIds: string[] | null;
 }>();
 const wl = props.wl;
-const emit = defineEmits<{ 'select-symbol': [sym: string] }>();
+const emit = defineEmits<{
+    'select-symbol': [sym: string];
+    'update:selectedIds': [ids: string[] | null];
+}>();
+
+/** The groups THIS tab shows, resolved against the live lists. */
+const selectedLists = computed(() => wl.listsFor(props.selectedIds));
+
+function toggleSelected(id: string) {
+    // `null` means "all", so materialise it before removing one.
+    const cur = props.selectedIds ?? wl.watchlists.value.map((w) => w.id);
+    const set = new Set(cur);
+    set.has(id) ? set.delete(id) : set.add(id);
+    emit('update:selectedIds', [...set]);
+}
 
 // Register on VISIBILITY, not on mount: under v-show a hidden tab stays mounted
-// forever, so an onMounted-only registration would pin the refcount above zero
-// and defeat suspension entirely.
+// forever, so an onMounted-only registration would pin the store's poll on and
+// defeat suspension entirely. We hand the store a getter, not a snapshot, so the
+// polled union tracks this tab's selection as it changes.
 let unregister: (() => void) | null = null;
 watch(() => props.isActive, (active) => {
-    if (active && !unregister) unregister = props.wl.registerVisible();
-    else if (!active && unregister) { unregister(); unregister = null; }
+    if (active && !unregister) {
+        unregister = wl.registerConsumer(() => selectedLists.value.flatMap((w) => w.symbols));
+    } else if (!active && unregister) {
+        unregister(); unregister = null;
+    }
 }, { immediate: true });
 onBeforeUnmount(() => { unregister?.(); unregister = null; });
 
@@ -50,11 +70,14 @@ function showAH(symbol: string): boolean {
     return !!qq && afterMarket(qq, wl.market.value).value !== null;
 }
 
-function submitNew() {
+async function submitNew() {
     const n = newName.value.trim();
     if (!n) return;
-    void wl.createList(n);
     newName.value = '';
+    const id = await wl.createList(n);
+    // Selection is per tab now, so the store cannot add it for us. Only extend an
+    // explicit set — under `null` ("all") the new list is already included.
+    if (id && props.selectedIds !== null) emit('update:selectedIds', [...props.selectedIds, id]);
 }
 function submitSymbol(id: string) {
     const v = (addInputs.value[id] ?? '').trim();
@@ -80,8 +103,8 @@ function confirmDelete(id: string, name: string) {
                     <label v-for="w in wl.watchlists.value" :key="w.id" class="dd-item">
                         <input
                             type="checkbox"
-                            :checked="wl.selectedLists.value.some((s) => s.id === w.id)"
-                            @change="wl.toggleSelected(w.id)"
+                            :checked="selectedLists.some((s) => s.id === w.id)"
+                            @change="toggleSelected(w.id)"
                         />
                         {{ w.name }}
                     </label>
@@ -106,11 +129,11 @@ function confirmDelete(id: string, name: string) {
             />
         </div>
 
-        <div v-if="!wl.selectedLists.value.length" class="wl-msg">
+        <div v-if="!selectedLists.length" class="wl-msg">
             {{ wl.watchlists.value.length ? 'pick a list above' : 'create a watchlist to begin' }}
         </div>
 
-        <div v-for="w in wl.selectedLists.value" :key="w.id" class="list">
+        <div v-for="w in selectedLists" :key="w.id" class="list">
             <div class="list-head">
                 <button class="chevron" @click="wl.toggleCollapsed(w.id)">
                     {{ wl.ui.value.collapsed[w.id] ? '▸' : '▾' }}

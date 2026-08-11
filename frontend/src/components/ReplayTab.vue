@@ -167,7 +167,9 @@ defineExpose({ explorer, getSettings: () => settings.value });
                 :wl="watchlists"
                 :current-symbol="settings.symbol"
                 :is-active="isActive"
+                :selected-ids="settings.watchlistSelectedIds"
                 @select-symbol="setSymbol"
+                @update:selected-ids="(ids) => patch({ watchlistSelectedIds: ids })"
             />
         </main>
 
