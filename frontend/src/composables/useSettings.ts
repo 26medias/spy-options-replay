@@ -1,5 +1,6 @@
 import { todayISO } from '../lib/time';
 import { type CompareTf } from '../lib/timeframes';
+import { type ExpiryMode } from '../lib/optionExpiry';
 
 export type Timeframe    = 'minute' | 'daily';
 export type ContractType = 'call' | 'put';
@@ -24,6 +25,11 @@ export interface Settings {
     showMc:    boolean;
     /** Replay-mode preferences. `playing` and the cursor are NOT persisted. */
     replay:    ReplaySettings;
+    /**
+     * Optional so useExplorer.test.ts's Settings literal still typechecks — and
+     * so mergeDefaults tolerates a tab persisted before this field existed.
+     */
+    expiryMode?: ExpiryMode;
 }
 
 export const DEFAULTS: Settings = {
@@ -55,6 +61,12 @@ export interface WatchlistTabState {
     showIndexPrice:  boolean;
     showSymbolMc:    boolean;
     showIndexMc:     boolean;
+    /** Show the option candlestick pane. */
+    showOption:      boolean;
+    /** Contract type for the tab's option selection. */
+    ctype:  ContractType;
+    /** Optional so a tab persisted before this field existed still merges. */
+    expiryMode?: ExpiryMode;
     /** Mirrors ReplayTabState so WatchlistPanel.vue is reused unmodified. */
     watchlistOpen: boolean;
     watchlistSelectedIds: string[] | null;
@@ -80,6 +92,12 @@ export const WATCHLIST_DEFAULTS: WatchlistTabState = {
     showIndexPrice:  true,
     showSymbolMc:    true,
     showIndexMc:     true,
+    // On by default: the pane only mounts once a contract is chosen (see
+    // CompareChart.layout), so an unused tab looks exactly as it did before,
+    // and picking a strike plots it without hunting for a toggle -- matching
+    // the replay tab, which has no toggle at all.
+    showOption:      true,
+    ctype:  'call',
     watchlistOpen: true,
     watchlistSelectedIds: null,
 };

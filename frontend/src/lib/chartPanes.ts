@@ -32,6 +32,7 @@ export interface ComparePaneVisibility {
 	showIndexPrice:  boolean;
 	showSymbolMc:    boolean;
 	showIndexMc:     boolean;
+	showOption:      boolean;
 }
 
 export interface ComparePaneLayout {
@@ -39,6 +40,7 @@ export interface ComparePaneLayout {
 	indexPrice:  number | null;
 	symbolMc:    number | null;
 	indexMc:     number | null;
+	option:      number | null;
 }
 
 export function comparePaneLayout(visibility: ComparePaneVisibility): ComparePaneLayout {
@@ -48,6 +50,7 @@ export function comparePaneLayout(visibility: ComparePaneVisibility): ComparePan
 	const indexPrice  = visibility.showIndexPrice  ? nextPane++ : null;
 	const symbolMc    = visibility.showSymbolMc    ? nextPane++ : null;
 	const indexMc     = visibility.showIndexMc     ? nextPane++ : null;
+	const option      = visibility.showOption      ? nextPane++ : null;
 
-	return { symbolPrice, indexPrice, symbolMc, indexMc };
+	return { symbolPrice, indexPrice, symbolMc, indexMc, option };
 }

@@ -241,4 +241,24 @@ describe('watchlist tab state', () => {
         expect(t.tabs.value[0].state).not.toHaveProperty('name');
         expect(t.title(t.tabs.value[0])).toBe('☰ SPY');
     });
+
+    it('keeps a chosen expiryMode, which has no default to derive the allow-list from', async () => {
+        // The allow-list is built from WATCHLIST_DEFAULTS, and expiryMode is
+        // deliberately absent there (undefined = "never chosen", which is what lets
+        // a cold chain still resolve intraday to 0DTE). Deriving the list from the
+        // defaults alone silently strips it on every load, so the mode is written
+        // by the panel and never survives a restart.
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        vi.spyOn(desktop, 'tabsList').mockResolvedValue([
+            {
+                id: 'w1', kind: 'watchlist', position: 0,
+                state: JSON.stringify({ symbol: 'SPY', tf: '1d', expiryMode: '0dte', name: 'legacy' }),
+            },
+        ]);
+        const t = useTabs();
+        await t.init();
+        expect(t.tabs.value[0].state).toMatchObject({ expiryMode: '0dte' });
+        expect(t.tabs.value[0].state).not.toHaveProperty('name');   // allow-list still filters
+    });
 });

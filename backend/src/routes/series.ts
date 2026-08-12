@@ -3,14 +3,14 @@ import { massive, isTruncated, type Bar } from '../massive.js';
 import { marketCycle } from '../lib/marketcycle.js';
 import { windowFor, aggPath, isCompareTf, AGG_LIMIT } from '../lib/timeframes.js';
 import { filterSession } from '../lib/session.js';
+/** Same rule /index applies. `symbol` is interpolated into the upstream path,
+ *  which carries MASSIVE_API_KEY — an unvalidated value is a path-injection
+ *  surface onto other upstream endpoints. */
+import { SYMBOL_RE } from '../lib/optionRefs.js';
 
 export const series = new Hono();
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-/** Same rule /index applies. `symbol` is interpolated into the upstream path,
- *  which carries MASSIVE_API_KEY — an unvalidated value is a path-injection
- *  surface onto other upstream endpoints. */
-const SYMBOL_RE = /^[A-Z.]{1,6}$/;
 
 export type McPoint = { t: number; v: number };
 

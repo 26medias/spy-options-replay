@@ -75,16 +75,30 @@ describe('comparePaneLayout', () => {
 	it('numbers all four panes in order when everything is shown', () => {
 		expect(comparePaneLayout({
 			showSymbolPrice: true, showIndexPrice: true, showSymbolMc: true, showIndexMc: true,
-		})).toEqual({ symbolPrice: 0, indexPrice: 1, symbolMc: 2, indexMc: 3 });
+			showOption: false,
+		})).toEqual({ symbolPrice: 0, indexPrice: 1, symbolMc: 2, indexMc: 3, option: null });
 	});
 	it('renumbers the survivors rather than leaving a gap', () => {
 		expect(comparePaneLayout({
 			showSymbolPrice: false, showIndexPrice: true, showSymbolMc: false, showIndexMc: true,
-		})).toEqual({ symbolPrice: null, indexPrice: 0, symbolMc: null, indexMc: 1 });
+			showOption: false,
+		})).toEqual({ symbolPrice: null, indexPrice: 0, symbolMc: null, indexMc: 1, option: null });
 	});
 	it('nulls everything when all four are hidden', () => {
 		expect(comparePaneLayout({
 			showSymbolPrice: false, showIndexPrice: false, showSymbolMc: false, showIndexMc: false,
-		})).toEqual({ symbolPrice: null, indexPrice: null, symbolMc: null, indexMc: null });
+			showOption: false,
+		})).toEqual({ symbolPrice: null, indexPrice: null, symbolMc: null, indexMc: null, option: null });
+	});
+	it('allocates the option pane last, and renumbers when earlier panes are off', () => {
+		expect(comparePaneLayout({
+			showSymbolPrice: true, showIndexPrice: true, showSymbolMc: true,
+			showIndexMc: true, showOption: true,
+		})).toEqual({ symbolPrice: 0, indexPrice: 1, symbolMc: 2, indexMc: 3, option: 4 });
+
+		expect(comparePaneLayout({
+			showSymbolPrice: true, showIndexPrice: false, showSymbolMc: false,
+			showIndexMc: false, showOption: true,
+		})).toEqual({ symbolPrice: 0, indexPrice: null, symbolMc: null, indexMc: null, option: 1 });
 	});
 });

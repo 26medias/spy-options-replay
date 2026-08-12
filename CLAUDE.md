@@ -77,7 +77,9 @@ The sidecar contract:
 - Keeps `hono/cors` with a literal allow-list. The webview's origin is `tauri://localhost`, so every request to the sidecar is **cross-origin**; deleting the middleware fails every chart load with an opaque network error.
 - Self-terminates when `FINDATA_PARENT_PID` disappears. `tauri-plugin-shell` only kills children on clean exit paths, so SIGKILL of the shell would otherwise orphan it.
 
-All upstream calls go through `src/massive.ts:massive()`, which converts non-2xx responses into `HTTPException`s. Routes: `/underlying`, `/expiry`, `/strikes`, `/option`, `/marketcycle`, `/quotes`, `/news`, `/series`, `/index`.
+All upstream calls go through `src/massive.ts:massive()`, which converts non-2xx responses into `HTTPException`s. Routes: `/underlying`, `/expirations`, `/strikes`, `/option`, `/option-series`, `/marketcycle`, `/quotes`, `/news`, `/series`, `/index`.
+
+Option selection is shared: `composables/useOptionChain.ts` owns entry → expiration → strike → contract bars for **both** tabs, with the bar fetcher injected (`/option` for replay, `/option-series` for the watchlist tab). Its sequence guards are per-instance, inside the factory, for the reason `useExplorer` documents. Option aggregates are walled at **two years** upstream while the reference chain reaches five, so the entry-date gate runs *before* any request — listing expirations first and 403ing on bars is the failure mode it exists to prevent.
 
 `src/lib/marketcycle.ts` is a faithful TypeScript port of a Python pandas indicator (`ress/marketcycle.py`, not in this repo). It must stay numerically equivalent — RSI uses pandas-style `ewm(adjust=True, ignore_na=False)`, not Wilder's smoothing. `tests/fixtures/mc-golden.json` pins it at 1e-9; if you change indicator math, regenerate the fixture or expect failures.
 
@@ -144,7 +146,7 @@ There is no `tabs_set_active` command; the active tab id lives in `app_state` un
 
 - `backend/tests/marketcycle.test.ts` — pinned to `mc-golden.json` (tolerance 1e-9). Treat as a regression gate on indicator math.
 - `backend/tests/marketcycle-route.test.ts` — full route test via `app.request()` and a `vi.spyOn(global, 'fetch')` triple-mock. Pattern to copy.
-- `backend/tests/{underlying,option,strikes,expiry,quotes,news}.test.ts` — same pattern, single `fetch` mock.
+- `backend/tests/{underlying,option,strikes,expirations,option-series,quotes,news}.test.ts` — same pattern, single `fetch` mock. A test issuing more than one request must mock with an *implementation* returning a fresh `Response` per call: a body reads once, so `mockResolvedValue(new Response(...))` throws "Body is unusable" on the second read.
 - `src-tauri` — `cargo test`, in-memory SQLite.
 - `frontend` — vitest under **jsdom** (the new suites need `localStorage` and `crypto.randomUUID`). `useExplorer.test.ts` is a regression gate on the per-instance guards: it asserts **both** instances end with `loading === false`, so a half-fix that clears `loading` unconditionally cannot pass. `useTabs.test.ts` pins the write-retry cap at 6 attempts.
 

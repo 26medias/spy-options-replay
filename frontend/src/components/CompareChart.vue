@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, nextTick, ref, watch } from 'vue';
 import {
-    createChart, CandlestickSeries, LineSeries, LineStyle,
-    type IChartApi, type ISeriesApi, type CandlestickData, type LineData,
+    createChart, CandlestickSeries, AreaSeries, LineSeries, LineStyle,
+    type IChartApi, type ISeriesApi, type CandlestickData, type AreaData, type LineData,
     type UTCTimestamp, type LogicalRange,
 } from 'lightweight-charts';
 import type { Bar, McPoint } from '../composables/useApi';
+import type { EntryPoint } from '../composables/useOptionChain';
 import type { CompareTf } from '../lib/timeframes';
 import { comparePaneLayout } from '../lib/chartPanes';
 import { gradientColor } from '../lib/mcColor';
@@ -16,22 +17,43 @@ const props = defineProps<{
     symbolMc:   McPoint[];
     indexBars:  Bar[];
     indexMc:    McPoint[];
+    optBars:    Bar[];
+    entry:      EntryPoint | null;
+    entryOptPrice: number | null;
+    strike:     number | null;
     tf:         CompareTf;
     showSymbolPrice: boolean;
     showIndexPrice:  boolean;
     showSymbolMc:    boolean;
     showIndexMc:     boolean;
+    showOption:      boolean;
     dataVersion: number;
     isActive:    boolean;
 }>();
 
+const emit = defineEmits<{
+    'select-entry': [barIdx: number];
+    'hover-price':  [v: number | null];
+}>();
+
 const container = ref<HTMLDivElement | null>(null);
+/** Pixel x of the entry marker, or null when it is off-screen / unset. */
+const entryLineX = ref<number | null>(null);
 
 let chart: IChartApi | null = null;
 let symbolSeries: ISeriesApi<'Candlestick'> | null = null;
 let indexSeries:  ISeriesApi<'Candlestick'> | null = null;
 let symbolMcSeries: ISeriesApi<'Line'> | null = null;
 let indexMcSeries:  ISeriesApi<'Line'> | null = null;
+let optSeries: ISeriesApi<'Area'> | null = null;
+
+/** The logical axis is the UNION of symbol, index and option timestamps — and the
+ *  index runs on a quorum grid that can hold points the symbol lacks — so
+ *  param.logical is NOT an index into symbolBars. Map by exact timestamp. */
+function timeToBarIdx(time: unknown): number {
+    const tsSec = Number(time);
+    return props.symbolBars.findIndex((b) => Math.floor(b.t / 1000) === tsSec);
+}
 
 function layout() {
     return comparePaneLayout({
@@ -39,6 +61,11 @@ function layout() {
         showIndexPrice:  props.showIndexPrice,
         showSymbolMc:    props.showSymbolMc,
         showIndexMc:     props.showIndexMc,
+        // Same rule ChartStack uses (`showOption: props.optBars.length > 0`): the
+        // pane appears when there is a contract to draw. The toggle only grants
+        // permission — on its own it would mount an empty fifth pane on a tab
+        // with no entry pinned, which no other pane ever does.
+        showOption:      props.showOption && props.optBars.length > 0,
     });
 }
 
@@ -69,6 +96,42 @@ function mountSeries() {
     if (l.symbolMc !== null) symbolMcSeries = chart.addSeries(LineSeries, MC_OPTIONS, l.symbolMc);
     if (l.indexMc !== null)  indexMcSeries  = chart.addSeries(LineSeries, MC_OPTIONS, l.indexMc);
 
+    // addSeries() binds a series to its pane at creation and createPriceLine()
+    // binds to the series, so BOTH must be built here: rebuild() tears the chart
+    // down on every pane toggle and every tf change, and anything created in a
+    // watcher would silently vanish at the next toggle.
+    if (l.option !== null) {
+        optSeries = chart.addSeries(AreaSeries, {
+            lineColor: '#f59e0b', topColor: 'rgba(245,158,11,0.28)',
+            bottomColor: 'rgba(245,158,11,0.02)', lineWidth: 2,
+            priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
+        }, l.option);
+        if (props.entryOptPrice !== null) {
+            optSeries.createPriceLine({
+                price: props.entryOptPrice, color: '#fbbf24',
+                lineStyle: LineStyle.Dashed, lineWidth: 1,
+                axisLabelVisible: true, title: 'entry',
+            });
+        }
+    }
+    // No handles kept: rebuild() removes the chart wholesale, so a stored
+    // IPriceLine could only ever be write-only (and noUnusedLocals says so).
+    // Same shape as the MC level lines below.
+    if (symbolSeries && props.entry) {
+        symbolSeries.createPriceLine({
+            price: props.entry.price, color: '#6366f1',
+            lineStyle: LineStyle.Dashed, lineWidth: 1,
+            axisLabelVisible: true, title: 'entry',
+        });
+    }
+    if (symbolSeries && props.strike !== null) {
+        symbolSeries.createPriceLine({
+            price: props.strike, color: '#f59e0b',
+            lineStyle: LineStyle.Dotted, lineWidth: 1,
+            axisLabelVisible: true, title: 'strike',
+        });
+    }
+
     for (const s of [symbolMcSeries, indexMcSeries]) {
         if (!s) continue;
         for (const level of [20, 50, 80]) {
@@ -79,6 +142,17 @@ function mountSeries() {
             });
         }
     }
+}
+
+function updateEntryLine() {
+    if (!chart || !props.entry) { entryLineX.value = null; return; }
+    const x = chart.timeScale().timeToCoordinate(props.entry.tsSec as UTCTimestamp);
+    // timeToCoordinate EXTRAPOLATES past the visible range rather than returning
+    // null, so an entry scrolled off-screen yields a coordinate far outside the
+    // canvas (2717px on a 1140px chart). Drop it instead of painting a stray line
+    // over the watchlist column.
+    const width = container.value?.clientWidth ?? 0;
+    entryLineX.value = x === null || x < 0 || x > width ? null : x;
 }
 
 const candles = (bars: Bar[]): CandlestickData[] => bars.map((b) => ({
@@ -94,6 +168,25 @@ const mcLine = (pts: McPoint[]): LineData[] => pts.map((p) => ({
     color: gradientColor(p.v),
 }));
 
+// Everything before the entry is context, not the trade. /option-series returns
+// the contract's whole life inside the chart window, so without this the run-up
+// that happened BEFORE the click is drawn exactly like the part being measured.
+const area = (bars: Bar[]): AreaData[] => {
+    const entryMs = props.entry ? props.entry.tsSec * 1000 : null;
+    return bars.map((b) => {
+        const preEntry = entryMs !== null && b.t < entryMs;
+        return {
+            time: Math.floor(b.t / 1000) as UTCTimestamp,
+            value: b.c,
+            ...(preEntry ? {
+                lineColor:   'rgba(148,163,184,0.45)',
+                topColor:    'rgba(148,163,184,0.10)',
+                bottomColor: 'rgba(148,163,184,0)',
+            } : {}),
+        };
+    });
+};
+
 let lastFitVersion = -1;
 
 function applyAll() {
@@ -101,12 +194,14 @@ function applyAll() {
     indexSeries?.setData(candles(props.indexBars));
     symbolMcSeries?.setData(mcLine(props.symbolMc));
     indexMcSeries?.setData(mcLine(props.indexMc));
+    optSeries?.setData(area(props.optBars));
     // /series and /index land independently; refit only on a symbol load, or the
     // axis jumps twice per reload. Both share one window, so this is correct.
     if (props.dataVersion !== lastFitVersion) {
         chart?.timeScale().fitContent();
         lastFitVersion = props.dataVersion;
     }
+    updateEntryLine();
 }
 
 function makeChart() {
@@ -128,13 +223,32 @@ function makeChart() {
         crosshair: { mode: 0 },
         autoSize: true,
     });
+
+    // Pan/zoom moves the entry marker; without this it sticks to a stale pixel.
+    chart.timeScale().subscribeVisibleTimeRangeChange(updateEntryLine);
+
+    // Drives StatsPanel's "Value at hover" row, as ChartStack does on the replay tab.
+    chart.subscribeCrosshairMove((param) => {
+        if (!optSeries) { emit('hover-price', null); return; }
+        const d = param.seriesData.get(optSeries) as AreaData | undefined;
+        emit('hover-price', d?.value ?? null);
+    });
+
+    chart.subscribeClick((param) => {
+        if (!param.time || !param.point) return;
+        const idx = timeToBarIdx(param.time);
+        if (idx >= 0) emit('select-entry', idx);   // no-ops on an index-only timestamp
+    });
+
     mountSeries();
 }
 
 function clearRefs() {
     chart = null;
+    entryLineX.value = null;
     symbolSeries = indexSeries = null;
     symbolMcSeries = indexMcSeries = null;
+    optSeries = null;
 }
 
 /**
@@ -144,14 +258,23 @@ function clearRefs() {
  */
 function rebuild(preserveRange = true) {
     if (!container.value) return;
-    const range: LogicalRange | null = preserveRange
+    // TIME range, not logical. A logical range is an index into the union of every
+    // series' timestamps, and mounting the option pane changes that union — so
+    // restoring the same indices lands on a completely different span and the
+    // chart appears to zoom on its own the moment a strike is picked. Times are
+    // stable across the change; the logical range is only a fallback for the
+    // empty-data case, where getVisibleRange() returns null.
+    const timeRange = preserveRange ? chart?.timeScale().getVisibleRange() ?? null : null;
+    const logical: LogicalRange | null = preserveRange && !timeRange
         ? chart?.timeScale().getVisibleLogicalRange() ?? null
         : null;
     chart?.remove();
     clearRefs();
     makeChart();
     applyAll();
-    if (range) chart?.timeScale().setVisibleLogicalRange(range);
+    if (timeRange) chart?.timeScale().setVisibleRange(timeRange);
+    else if (logical) chart?.timeScale().setVisibleLogicalRange(logical);
+    updateEntryLine();
 }
 
 onMounted(() => { makeChart(); applyAll(); });
@@ -161,10 +284,23 @@ watch(() => props.symbolBars, applyAll, { deep: false });
 watch(() => props.indexBars,  applyAll, { deep: false });
 watch(() => props.symbolMc,   applyAll, { deep: false });
 watch(() => props.indexMc,    applyAll, { deep: false });
+// Bars land AFTER the strike that requested them, so the entry/strike rebuild
+// below cannot be the thing that draws them.
+watch(() => props.optBars,    applyAll, { deep: false });
 
-watch(() => [props.showSymbolPrice, props.showIndexPrice, props.showSymbolMc, props.showIndexMc],
+// EMPTINESS, not identity: the option pane now exists only while there are bars
+// (see layout()), and addSeries binds a series to its pane at creation — so the
+// first contract has to rebuild to bring the pane into being, and losing the last
+// contract has to rebuild to take it away. Watching optBars for `applyAll` alone
+// would set data on a series that was never created.
+watch(() => [props.showSymbolPrice, props.showIndexPrice, props.showSymbolMc,
+    props.showIndexMc, props.showOption, props.optBars.length > 0],
     () => { if (chart) rebuild(); });
+// The price lines are bound to symbolSeries at creation, so a new selection can
+// only be drawn by rebuilding.
+watch(() => [props.entry, props.strike, props.entryOptPrice], () => { if (chart) rebuild(); });
 watch(() => props.tf, () => rebuild(false));
+watch(() => props.entry, updateEntryLine);
 
 // `v-show` leaves a hidden tab at 0x0, so autoSize's observer records nothing and
 // the chart comes back collapsed after a window resize. Explicit sizes are ignored
@@ -182,6 +318,14 @@ watch(() => props.isActive, async (active) => {
 <template>
     <div class="wrapper">
         <div ref="container" class="chart"></div>
+        <!-- Same overlay ChartStack uses. lightweight-charts has no vertical-line
+             primitive, so the entry marker is a positioned div whose `left` is
+             recomputed from the time scale on every pan/zoom. -->
+        <div
+            v-if="entryLineX !== null"
+            class="vline entry"
+            :style="{ left: `${entryLineX}px` }"
+        ><span class="vline-label">ENTRY</span></div>
     </div>
 </template>
 
@@ -192,6 +336,30 @@ watch(() => props.isActive, async (active) => {
     border-radius: var(--r); overflow: hidden;
 }
 .chart { flex: 1; min-height: 0; }
+
+.vline {
+    position: absolute;
+    top: 0;
+    bottom: 26px; /* leave the time-axis tick row clear */
+    width: 1px;
+    pointer-events: none;
+    z-index: 2;
+}
+.vline.entry { background: rgba(251,191,36,0.85); }
+.vline-label {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: rgba(13,15,23,0.85);
+    white-space: nowrap;
+    font-family: var(--mono);
+    color: var(--amber);
+}
 
 @media (max-width: 1023px) {
     .wrapper { flex: none; height: 45vh; min-height: 280px; }

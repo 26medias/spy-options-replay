@@ -15,7 +15,8 @@ const props = defineProps<{
     hoverPrice: number | null;
     nContracts: number;
     capital: number;
-    timeframe: 'minute' | 'daily';
+    /** ET date of the entry bar, YYYY-MM-DD. Identifies a 0DTE contract. */
+    entryDate: string;
     closable: boolean;
 }>();
 
@@ -35,7 +36,10 @@ const shortTicker = computed(() => {
     const p = parseTicker(props.ticker);
     if (!p) return props.ticker;
     const cp = p.type === 'call' ? 'C' : 'P';
-    const exp = props.timeframe === 'minute' ? '0DTE' : p.expiry;
+    // Was `props.timeframe === 'minute' ? '0DTE' : p.expiry`, which INFERRED 0DTE
+    // from the timeframe. Now that a Future expiry is selectable in minute mode
+    // that label was wrong; check the actual expiry instead.
+    const exp = p.expiry === props.entryDate ? '0DTE' : p.expiry;
     return `$${p.strike}${cp} ${exp}`;
 });
 

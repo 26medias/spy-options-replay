@@ -1,6 +1,6 @@
 ---
 name: project-watchlist-tab-and-massive-aggs
-description: Watchlist-tab (symbol-vs-sector-index) design — the four user-locked choices, plus live-measured Massive aggregates limits (5y wall, limit=base-scan budget, 7/30-day anchor-to-end)
+description: Watchlist-tab (symbol-vs-sector-index) design — the four user-locked choices, plus live-measured Massive limits (5y equities wall, 2y OPTIONS wall, limit=base-scan budget, 7/30-day grids anchored to `from`)
 metadata:
   type: project
 ---
@@ -42,13 +42,29 @@ These are external API facts, not derivable from this repo:
   lookbacks off **905**, and prefer detecting truncation (`queryCount >= limit`) over
   trusting the arithmetic. `MassiveResponse` in `backend/src/massive.ts` does not
   currently expose `queryCount`/`next_url`.
-- **`7/day` and `30/day` grids are built backwards from `to`, not forwards from `from`.**
-  Verified with SPY (full history) and ARM (IPO 2023-09-14): both land the same final
-  `7/day` bar and step back in exact 7-day multiples. So multi-day bars for different
-  symbols align **for free iff every symbol is fetched with an identical `to`** — no
-  timestamp snapping needed. This is a correctness dependency, not an optimisation.
-  It was **not** verified for `1m`/`15m`/`1h`, where members genuinely have different
-  timestamps (no print in a given minute).
+- **`7/day` and `30/day` grids are anchored to `from`** and step FORWARD in exact
+  multiples. CORRECTED 2026-08-11 by direct measurement (an earlier note here said
+  "anchored to `to`" — that experiment held `from` constant and could not tell the
+  two apart). SPY `7/day` to=2026-08-11: `from=2026-06-01` → first bars
+  2026-08-10/08-03/07-27; `from=2026-06-02` → 2026-08-11/08-04/07-28;
+  `from=2026-06-03` → 2026-08-05/07-29. One day of `from` shifts the whole grid one
+  day. `30/day` behaves identically (from=2021-08-11 → 2026-07-17; from=2021-08-15 →
+  2026-07-20). Varying `to` alone changes only which buckets are included.
+  Consequence: multi-day bars for two tickers align **iff both are fetched with an
+  identical `from`**. Clipping `to` (e.g. to an option's expiry) is therefore SAFE.
+  `15/minute` is clock-anchored (08:00/08:15/… regardless of `from`), so intraday
+  timeframes are immune.
+- **Options aggregates are walled at exactly `today − 2 calendar years`, inclusive**,
+  and the wall moves daily. Measured 2026-08-11 on `O:SPY241220C00550000`, 1/day:
+  2024-08-10 → HTTP 403 `NOT_AUTHORIZED`; 2024-08-11 → 200 (0 rows, it was a Sunday);
+  2024-08-12 → 200, 1 row. So a gate of `entryDate < today−2y` is exactly right, and
+  it is a 403 (not an empty 200), i.e. `massive()` throws `HTTPException(403)`.
+  Note this is a *different, tighter* wall than the 5-year equities wall above.
+- **`/v3/reference/options/contracts` with a ±2% (min $2.50) strike window around
+  spot preserves the NEAREST expiration.** Probed 2026-08-11: windowed first
+  expiration == unwindowed `limit=1` first expiration for SPY (0DTE), RMBS
+  (2026-08-21), PLUG (2026-08-14), AMD (2026-08-12), and SPY as_of=2024-09-16. So
+  "`expirations[0] === entryDate` ⟺ a 0DTE exists" is a safe test.
 
 ## Recurring hazard worth remembering
 

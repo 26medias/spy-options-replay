@@ -63,9 +63,20 @@ function minusDays(date: string, days: number): string {
 }
 
 /**
- * The window both routes share. `to` is always the requested date, which is what
- * makes 7d/30d grids align across members: multi-day bars anchor to the range
- * END, so a shared `to` gives every symbol the same grid for free.
+ * The window both routes share. Grids align across members because every member
+ * is asked for the SAME `from` — measured 2026-08-11: multi-day buckets start at
+ * `from` and step forward by the multiplier in calendar days, so shifting `from`
+ * one day shifts every bucket one day (SPY 7/day, `to` held at 2026-08-11:
+ * from=06-01 → last bucket 08-10; from=06-02 → 08-11; from=06-03 → 08-05).
+ *
+ * An earlier comment here claimed the opposite — that buckets anchor to the range
+ * END and a shared `to` aligned them for free. That is false, and acting on it is
+ * a live hazard: any caller deriving its own `from` (an option contract's entry
+ * date, say) lands its bars BETWEEN the shared grid's bars while believing they
+ * align. Clipping `to` is the safe half — it changes which buckets come back, not
+ * where they start (verified: to=08-04/08-05/08-07 all end at bucket 08-03).
+ *
+ * Intraday is immune either way: minute/hour buckets are clock-anchored.
  */
 export function windowFor(tf: CompareTf, date: string): { from: string; to: string } {
     return { from: minusDays(date, TF_SPEC[tf].lookbackDays), to: date };

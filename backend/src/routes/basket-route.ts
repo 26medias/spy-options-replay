@@ -5,11 +5,11 @@ import { marketCycle } from '../lib/marketcycle.js';
 import { buildIndex } from '../lib/basket.js';
 import { windowFor, aggPath, isCompareTf, AGG_LIMIT, type CompareTf } from '../lib/timeframes.js';
 import { filterSession } from '../lib/session.js';
+import { SYMBOL_RE } from '../lib/optionRefs.js';
 
 export const basket = new Hono();
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const SYMBOL_RE = /^[A-Z.]{1,6}$/;
 /** The user's 14 groups hold 181 unique symbols; the largest single group is 33. */
 const MEMBER_CAP = 100;
 const CONCURRENCY = 6;
@@ -86,6 +86,10 @@ basket.get('/', async (c) => {
                 aggPath(symbol, tf as CompareTf, from, to),
                 { limit: AGG_LIMIT, sort: 'desc', adjusted: 'true' },
                 signal,
+                // Two attempts, not the default four: this runs once per member (up
+                // to 100 at concurrency 6), and the route already isolates a failing
+                // member as `skipped` rather than failing the index.
+                2,
             );
             const bars = filterSession((res.results ?? []).slice().reverse(), tf as CompareTf);
             return { symbol, ok: true, bars, truncated: isTruncated(res, AGG_LIMIT) };

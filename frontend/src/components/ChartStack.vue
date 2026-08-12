@@ -359,7 +359,7 @@ function applySpyPriceLines() {
     }
     if (props.entry) {
         entrySpyLn = spySeries.createPriceLine({
-            price: props.entry.spy,
+            price: props.entry.price,
             color: '#fbbf24',
             lineStyle: LineStyle.Dashed,
             lineWidth: 1,
@@ -397,16 +397,16 @@ function applyTradePriceLines() {
     if (!spySeries || !props.selectedTrade) return;
 
     tradeEntryLn = spySeries.createPriceLine({
-        price: props.selectedTrade.entrySpy,
+        price: props.selectedTrade.entryPrice,
         color: '#22c55e',
         lineStyle: LineStyle.Dashed,
         lineWidth: 1,
         axisLabelVisible: true,
         title: 'trade in',
     });
-    if (props.selectedTrade.exitSpy !== null) {
+    if (props.selectedTrade.exitPrice !== null) {
         tradeExitLn = spySeries.createPriceLine({
-            price: props.selectedTrade.exitSpy,
+            price: props.selectedTrade.exitPrice,
             color: '#ef4444',
             lineStyle: LineStyle.Dashed,
             lineWidth: 1,

@@ -26,8 +26,14 @@ function defaultsFor(kind: TabKind): TabState {
  * install before Polygon publishes (~22:00 ET) opens on a date with no data.
  */
 /** Keys a watchlist tab is allowed to persist. Anything else — notably the legacy
- *  `name` — is dropped, or the spread below would keep writing it back forever. */
-const WATCHLIST_KEYS = new Set(Object.keys(WATCHLIST_DEFAULTS));
+ *  `name` — is dropped, or the spread below would keep writing it back forever.
+ *
+ *  `expiryMode` is listed by hand because it deliberately has NO default: undefined
+ *  means "the user never chose a mode", which is what lets a cold chain still
+ *  resolve intraday to 0DTE. Deriving the allow-list from the defaults alone would
+ *  therefore strip it on every load — the field would be written and never survive
+ *  a restart. */
+const WATCHLIST_KEYS = new Set([...Object.keys(WATCHLIST_DEFAULTS), 'expiryMode']);
 
 function hydrate(kind: TabKind, raw: string): TabState {
     let parsed: Record<string, unknown> = {};

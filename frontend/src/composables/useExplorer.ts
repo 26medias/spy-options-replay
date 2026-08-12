@@ -1,23 +1,21 @@
 import { computed, ref, watch, onScopeDispose } from 'vue';
 import {
     fetchUnderlying,
-    fetchExpiry,
-    fetchStrikes,
     fetchOption,
     fetchMarketcycle,
     type Bar,
     type McResponse,
 } from './useApi';
-import { buildTicker } from '../lib/ticker';
 import { clipBarsToCursor, clipMcToCursor, tickReducer } from '../lib/replay';
 import { etFormat, etTimestamp, oneYearAgo, maxAvailableDate } from '../lib/time';
+import { optionsHistoryStart } from '../lib/optionExpiry';
+import { useOptionChain } from './useOptionChain';
 import type { Settings } from './useSettings';
 
-export interface EntryPoint {
-    /** Bar index in underlyingBars */ idx: number;
-    /** Unix seconds */         tsSec: number;
-    /** Underlying price used for strike discovery at entry */ spy: number;
-}
+// `EntryPoint` is owned by useOptionChain — leaving it here would make the two
+// modules import each other. Re-exported so EntryPanel.vue and ChartStack.vue
+// keep resolving it from this module unchanged.
+export type { EntryPoint } from './useOptionChain';
 
 export interface TradeRecord {
     id: string;
@@ -28,12 +26,12 @@ export interface TradeRecord {
     ticker: string;
     expiry: string;
     entryTsSec: number;
-    entrySpy: number;
+    entryPrice: number;
     entryOptPrice: number;
     nContracts: number;
     capital: number;
     exitTsSec: number | null;
-    exitSpy: number | null;
+    exitPrice: number | null;
     exitOptPrice: number | null;
     pnl: number | null;
     pnlPct: number | null;
@@ -44,8 +42,6 @@ export function useExplorer(settings: () => Settings, isActive: () => boolean) {
     // fetch in tab B invalidates tab A's in-flight response — and because the
     // `finally` that clears `loading` is guarded by the same check, tab A is
     // left with a permanent spinner, no error and no recovery path.
-    let strikesSeq = 0;
-    let optionSeq = 0;
     let underlyingSeq = 0;
     // NOT a stale-request guard: a monotonic id suffix for trade records. It is
     // per-instance only because trade ids need per-tab uniqueness.
@@ -53,20 +49,32 @@ export function useExplorer(settings: () => Settings, isActive: () => boolean) {
 
     // Underlying chart state
     const underlyingBars = ref<Bar[]>([]);
-    const entry = ref<EntryPoint | null>(null);
     const mc = ref<McResponse | null>(null);
-
-    // Option contract state
-    const ctype = ref<'call' | 'put'>(settings().ctype);
-    const expiry = ref<string | null>(null);
-    const strikes = ref<number[]>([]);
-    const strike = ref<number | null>(null);
-    const ticker = ref<string | null>(null);
-    const optBars = ref<Bar[]>([]);
-    const entryOptPrice = ref<number | null>(null);
 
     // Hover-driven state for live P&L
     const hoverPrice = ref<number | null>(null);
+
+    // Every option-contract ref and action lives in the chain, shared with the
+    // Watchlist tab so the two cannot drift apart.
+    const chain = useOptionChain({
+        symbol: () => settings().symbol,
+        prefer: () => (settings().timeframe === 'daily' ? 'far' : 'near'),
+        // The replay tab is NOT exempt: TopBar's date input has :max but no :min
+        // and navigate(-1) is unbounded, so minute mode reaches arbitrarily far
+        // back while /underlying serves five years.
+        historyStart: optionsHistoryStart,
+        // Hardcoding 'call' would reopen a tab saved as PUT showing CALL.
+        initial: () => ({ ctype: settings().ctype, expiryMode: settings().expiryMode }),
+        // Only fires in replay mode: outside it, spec §5 forbids substituting a
+        // strike the user did not pick.
+        autoStrike: (type, near, ks) =>
+            settings().replay.enabled ? defaultReplayStrike(type, near, ks) : null,
+        fetchBars: async (ticker, entryPoint, signal) => {
+            const res = await fetchOption(
+                ticker, etFormat(entryPoint.tsSec, 'daily'), settings().timeframe, signal);
+            return { bars: res.bars, expiry: res.expiry, truncated: false };
+        },
+    });
 
     // Replay trading session state. Trade history is intentionally not reset
     // by date changes so the table remains a session log.
@@ -77,6 +85,34 @@ export function useExplorer(settings: () => Settings, isActive: () => boolean) {
     // UI state
     const loading = ref(false);
     const errorMsg = ref<string | null>(null);
+
+    // TopBar renders the banner from errorMsg and clears it by assigning null, so
+    // errorMsg must stay a writable ref — mirroring is what keeps ReplayTab.vue's
+    // existing @clear-error binding working untouched. Without this bridge a
+    // failing /expirations or /strikes produces no banner and no panel message,
+    // and EntryPanel sits on "loading strikes…" forever.
+    // `if (v)` alone would drop every CLEAR, latching the banner over a recovered
+    // chain. Only un-set what this mirror itself wrote, so a clear here cannot
+    // wipe loadUnderlying's own "No data for SPY on this date."
+    let mirrored: string | null = null;
+    watch(chain.chainError, (v) => {
+        if (v) { mirrored = v; errorMsg.value = v; }
+        else if (errorMsg.value === mirrored) { mirrored = null; errorMsg.value = null; }
+    });
+
+    // resetEntryDownstream() ended with `hoverPrice.value = null`, and loadOption()
+    // nulled it on every successful load. Both are gone, so without this a stale
+    // hovered price carries onto the NEXT contract: StatsPanel reads
+    // `hoverPrice ?? lastClose`, labels it "Value at hover" with the cursor nowhere
+    // near the chart, and every number in the panel is wrong until the user moves
+    // the mouse over the pane.
+    watch(chain.ticker, () => { hoverPrice.value = null; });
+
+    /** chain.reset() plus the state that stayed behind in useExplorer. */
+    function resetChain() {
+        chain.reset();
+        hoverPrice.value = null;
+    }
 
     /**
      * Bumped each time `loadUnderlying` finishes a fresh fetch. ChartStack watches
@@ -98,7 +134,7 @@ export function useExplorer(settings: () => Settings, isActive: () => boolean) {
         clipBarsToCursor(underlyingBars.value, effectiveCursor.value),
     );
     const visibleOptBars = computed<Bar[]>(() =>
-        clipBarsToCursor(optBars.value, effectiveCursor.value),
+        clipBarsToCursor(chain.optBars.value, effectiveCursor.value),
     );
     const visibleMc = computed<McResponse | null>(() =>
         clipMcToCursor(mc.value, effectiveCursor.value) as McResponse | null,
@@ -177,14 +213,12 @@ export function useExplorer(settings: () => Settings, isActive: () => boolean) {
                 cursorTs.value = preMarketSentinel(underlyingBars.value);
                 playing.value  = false;
                 activeTradeId.value = null;
-                entry.value = null;
-                resetEntryDownstream();
+                resetChain();
             } else {
                 cursorTs.value = null;
                 playing.value  = false;
                 activeTradeId.value = null;
-                entry.value = null;
-                resetEntryDownstream();
+                resetChain();
                 clearTimer();
             }
         },
@@ -217,30 +251,7 @@ export function useExplorer(settings: () => Settings, isActive: () => boolean) {
 
     // Cleanup on scope disposal (component unmount).
     onScopeDispose(clearTimer);
-
-    // Derived
-    const nContracts = computed(() => {
-        if (entryOptPrice.value === null) return 0;
-        const cost = entryOptPrice.value * 100;
-        // Always round up to at least 1 — if 1 contract exceeds the $1k
-        // budget the panel surfaces the deficit on the Leftover row, but
-        // we still get usable max-gain / max-loss / P&L stats.
-        return cost > 0 ? Math.max(1, Math.floor(1000 / cost)) : 0;
-    });
-    const capital = computed(() => {
-        if (entryOptPrice.value === null) return 0;
-        return nContracts.value * entryOptPrice.value * 100;
-    });
-
-    function resetEntryDownstream() {
-        expiry.value = null;
-        strikes.value = [];
-        strike.value = null;
-        ticker.value = null;
-        optBars.value = [];
-        entryOptPrice.value = null;
-        hoverPrice.value = null;
-    }
+    onScopeDispose(chain.dispose);
 
     function defaultReplayStrike(type: 'call' | 'put', near: number, ks: number[]) {
         if (type === 'call') {
@@ -255,10 +266,9 @@ export function useExplorer(settings: () => Settings, isActive: () => boolean) {
         const seq = ++underlyingSeq;
         errorMsg.value = null;
         loading.value = true;
-        entry.value = null;
         activeTradeId.value = null;
         mc.value = null;
-        resetEntryDownstream();
+        resetChain();
         try {
             const s = settings();
             // Daily shows a fixed 1-year window ending at the latest available date,
@@ -289,14 +299,13 @@ export function useExplorer(settings: () => Settings, isActive: () => boolean) {
         if (settings().replay.enabled) return;
         const bar = underlyingBars.value[barIdx];
         if (!bar) return;
-        entry.value = {
+        // ctype carries over from the chain's own state; setEntry drives the
+        // expiration → strike → bars cascade.
+        void chain.setEntry({
             idx: barIdx,
             tsSec: Math.floor(bar.t / 1000),
-            spy: bar.o, // Open of the entry bar — what you'd realistically pay
-        };
-        resetEntryDownstream();
-        // ctype carries over from settings; trigger strike load
-        void loadStrikes();
+            price: bar.o, // Open of the entry bar — what you'd realistically pay
+        });
     }
 
     function beginReplayTrade(t: 'call' | 'put') {
@@ -307,96 +316,30 @@ export function useExplorer(settings: () => Settings, isActive: () => boolean) {
         if (idx < 0) return;
 
         playing.value = false;
-        ctype.value = t;
         activeTradeId.value = null;
-        entry.value = {
+        // The type is forced through setEntry rather than via a preceding
+        // setType: that would fire a chain load against the OLD entry and
+        // double the upstream calls.
+        void chain.setEntry({
             idx,
             tsSec: Math.floor(bar.t / 1000),
-            spy: bar.c,
-        };
-        resetEntryDownstream();
-        void loadStrikes();
+            price: bar.c,
+        }, t);
     }
 
     function setType(t: 'call' | 'put') {
-        if (ctype.value === t) return;
-        ctype.value = t;
-        // Wipe stale contract data — strike must be re-picked for the new type
-        strike.value = null;
-        ticker.value = null;
-        optBars.value = [];
-        entryOptPrice.value = null;
-        hoverPrice.value = null;
-        if (entry.value) void loadStrikes();
-    }
-
-    async function loadStrikes() {
-        if (!entry.value) return;
-        const seq = ++strikesSeq;
-        errorMsg.value = null;
-        try {
-            const s = settings();
-            // Anchor the option analysis on the clicked candle's date. In minute mode
-            // this equals the selected day; in daily it's the specific day you clicked.
-            const anchorDate = etFormat(entry.value.tsSec, 'daily');
-            const exp = await fetchExpiry(s.symbol, anchorDate, s.timeframe);
-            if (seq !== strikesSeq) return;          // stale; abandon
-            expiry.value = exp;
-            const ks = await fetchStrikes(s.symbol, anchorDate, exp, entry.value.spy, ctype.value);
-            if (seq !== strikesSeq) return;          // stale; abandon
-            strikes.value = ks;
-            if (s.replay.enabled && entry.value && ks.length) {
-                const k = defaultReplayStrike(ctype.value, entry.value.spy, ks);
-                if (k !== null) void selectStrike(k);
-            }
-        } catch (e) {
-            if (seq !== strikesSeq) return;          // don't surface stale errors either
-            errorMsg.value = e instanceof Error ? e.message : 'Unknown error';
-            strikes.value = [];
-        }
-    }
-
-    async function selectStrike(k: number) {
-        if (!entry.value || !expiry.value) return;
-        strike.value = k;
-        ticker.value = buildTicker(settings().symbol, k, ctype.value, expiry.value);
-        await loadOption();
-    }
-
-    async function loadOption() {
-        if (!ticker.value || !entry.value) return;
-        const seq = ++optionSeq;
-        errorMsg.value = null;
-        try {
-            const s = settings();
-            const anchorDate = etFormat(entry.value.tsSec, 'daily');
-            const data = await fetchOption(ticker.value, anchorDate, s.timeframe);
-            if (seq !== optionSeq) return;           // stale; abandon
-            optBars.value = data.bars;
-            if (!optBars.value.length) {
-                errorMsg.value = 'No option data for this contract.';
-                return;
-            }
-            // entry price = open of first bar at or after entry timestamp
-            const entryMs = entry.value.tsSec * 1000;
-            const entryBar = optBars.value.find((b) => b.t >= entryMs) ?? optBars.value[0];
-            entryOptPrice.value = entryBar.o;
-            hoverPrice.value = null;
-        } catch (e) {
-            if (seq !== optionSeq) return;           // don't surface stale errors either
-            errorMsg.value = e instanceof Error ? e.message : 'Unknown error';
-        }
+        void chain.setType(t);
     }
 
     function confirmReplayTrade() {
         if (!settings().replay.enabled) return;
         if (
-            !entry.value ||
-            !ticker.value ||
-            !expiry.value ||
-            strike.value === null ||
-            entryOptPrice.value === null ||
-            nContracts.value === 0
+            !chain.entry.value ||
+            !chain.ticker.value ||
+            !chain.expiry.value ||
+            chain.strike.value === null ||
+            chain.entryOptPrice.value === null ||
+            chain.nContracts.value === 0
         ) return;
 
         const id = `${Date.now()}-${tradeSeq++}`;
@@ -405,17 +348,17 @@ export function useExplorer(settings: () => Settings, isActive: () => boolean) {
                 id,
                 status: 'open',
                 date: settings().date,
-                type: ctype.value,
-                strike: strike.value,
-                ticker: ticker.value,
-                expiry: expiry.value,
-                entryTsSec: entry.value.tsSec,
-                entrySpy: entry.value.spy,
-                entryOptPrice: entryOptPrice.value,
-                nContracts: nContracts.value,
-                capital: capital.value,
+                type: chain.ctype.value,
+                strike: chain.strike.value,
+                ticker: chain.ticker.value,
+                expiry: chain.expiry.value,
+                entryTsSec: chain.entry.value.tsSec,
+                entryPrice: chain.entry.value.price,
+                entryOptPrice: chain.entryOptPrice.value,
+                nContracts: chain.nContracts.value,
+                capital: chain.capital.value,
                 exitTsSec: null,
-                exitSpy: null,
+                exitPrice: null,
                 exitOptPrice: null,
                 pnl: null,
                 pnlPct: null,
@@ -428,13 +371,13 @@ export function useExplorer(settings: () => Settings, isActive: () => boolean) {
     }
 
     function closeReplayTrade() {
-        if (!activeTradeId.value || entryOptPrice.value === null) return;
-        const visible = visibleOptBars.value.length ? visibleOptBars.value : optBars.value;
+        if (!activeTradeId.value || chain.entryOptPrice.value === null) return;
+        const visible = visibleOptBars.value.length ? visibleOptBars.value : chain.optBars.value;
         const exitBar = visible[visible.length - 1];
         if (!exitBar) return;
 
         const exitOptPrice = exitBar.c;
-        const exitSpy = currentReplayBar.value?.c ?? null;
+        const exitPrice = currentReplayBar.value?.c ?? null;
         trades.value = trades.value.map((trade) => {
             if (trade.id !== activeTradeId.value) return trade;
             const pnl = (exitOptPrice - trade.entryOptPrice) * 100 * trade.nContracts;
@@ -442,7 +385,7 @@ export function useExplorer(settings: () => Settings, isActive: () => boolean) {
                 ...trade,
                 status: 'closed',
                 exitTsSec: Math.floor(exitBar.t / 1000),
-                exitSpy,
+                exitPrice,
                 exitOptPrice,
                 pnl,
                 pnlPct: (pnl / trade.capital) * 100,
@@ -469,23 +412,27 @@ export function useExplorer(settings: () => Settings, isActive: () => boolean) {
 
     /** Drop the entry pin and all option-contract state. */
     function clearEntry() {
+        // Not currently reachable with an open position — App.vue's Escape handler
+        // is gated on activeTradeId, and closeReplayTrade/clearTrades null it
+        // first — but dropping the guard silently arms a future unguarded caller
+        // to wipe an open position's contract.
         if (activeTradeId.value !== null) return;
-        entry.value = null;
-        resetEntryDownstream();
+        resetChain();
     }
 
+    // Spread rather than an explicit list: an enumerated list silently omitted
+    // loadingChain, loadingBars, chainError and barsTruncated. `setType` and
+    // `clearEntry` come AFTER the spread so this module's wrappers win over the
+    // chain's raw actions.
     return {
-        underlyingBars, entry, mc,
+        ...chain,
+        underlyingBars, mc,
         visibleUnderlyingBars, visibleOptBars, visibleMc,
         currentReplayBar, selectedTrade,
-        ctype, expiry, strikes, strike, ticker, optBars, entryOptPrice,
-        trades, activeTradeId, selectedTradeId,
-        hoverPrice,
-        nContracts, capital,
-        loading, errorMsg,
-        dataVersion,
+        trades, activeTradeId, selectedTradeId, hoverPrice,
+        loading, errorMsg, dataVersion,
         playing, cursorTs, atReplayEnd,
-        loadUnderlying, selectEntry, beginReplayTrade, setType, selectStrike,
+        loadUnderlying, selectEntry, beginReplayTrade, setType,
         confirmReplayTrade, closeReplayTrade, clearTrades, selectTrade, setHoverPrice,
         restart, clearEntry,
     };

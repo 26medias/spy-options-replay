@@ -1,8 +1,11 @@
 import { ref, computed, watch, onScopeDispose } from 'vue';
 import {
-    fetchSeries, fetchIndex,
+    fetchSeries, fetchIndex, fetchOptionSeries,
     type Bar, type McPoint, type MemberInfo, type SkippedEntry,
 } from './useApi';
+import { useOptionChain } from './useOptionChain';
+import { optionsHistoryStart } from '../lib/optionExpiry';
+import { isIntradayTf } from '../lib/timeframes';
 import type { WatchlistTabState } from './useSettings';
 
 const MEMBER_DEBOUNCE_MS = 500;
@@ -47,6 +50,20 @@ export function useCompare(
     const errorIndex = ref<string | null>(null);
     /** Bumped on a fresh symbol load; CompareChart refits exactly once per bump. */
     const dataVersion = ref(0);
+
+    // The same option-selection state the replay tab uses, so the two tabs cannot
+    // drift apart. Its sequence guards are per-instance, inside its own factory,
+    // for the reason documented above.
+    const chain = useOptionChain({
+        symbol: () => settings().symbol,
+        prefer: () => (isIntradayTf(settings().tf) ? 'near' : 'far'),
+        historyStart: optionsHistoryStart,
+        // Hardcoding 'call'/'future' would reopen a tab saved as PUT showing CALL.
+        initial: () => ({ ctype: settings().ctype, expiryMode: settings().expiryMode }),
+        // No autoStrike: the watchlist tab has no replay flow to auto-fill for.
+        fetchBars: (ticker, _entry, signal) =>
+            fetchOptionSeries(ticker, settings().date, settings().tf, signal),
+    });
 
     const isAbort = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
 
@@ -118,12 +135,21 @@ export function useCompare(
         await Promise.all([loadSymbol(), loadIndex()]);
     }
 
+    // The chain is reset on the SAME watchers that reload the panes, ahead of the
+    // isActive gate: hooking it to new ones would let the reset race the reload,
+    // and deferring it past the gate would leave a hidden tab holding a contract
+    // for the previous symbol until it is next shown.
     watch(() => settings().symbol, () => {
+        chain.reset();
         if (!isActive()) { dirtySeries = true; return; }
         void loadSymbol();
     });
 
+    // `date` and `tf` invalidate the pin as thoroughly as `symbol` does: entry.idx
+    // indexes the old symbolBars, the index grid re-anchors, prefer() flips
+    // near<->far, and the reachable date range moves with the timeframe.
     watch(() => [settings().date, settings().tf].join('|'), () => {
+        chain.reset();
         if (!isActive()) { dirtySeries = dirtyIndex = true; return; }
         void loadAll();
     });
@@ -151,12 +177,13 @@ export function useCompare(
         if (memberTimer) clearTimeout(memberTimer);
         seriesAbort?.abort();
         indexAbort?.abort();
+        chain.dispose();
     });
 
     return {
         symbolBars, symbolMc, indexBars, indexMc,
         members: memberInfo, skipped, truncated,
         loadingSymbol, loadingIndex, errorSymbol, errorIndex, dataVersion,
-        loadSymbol, loadIndex, loadAll,
+        loadSymbol, loadIndex, loadAll, chain,
     };
 }

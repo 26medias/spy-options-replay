@@ -12,6 +12,8 @@ import { useWatchlists } from '../composables/useWatchlists';
 import { useTabs, type Tab } from '../composables/useTabs';
 import type { ReplayTabState } from '../composables/useSettings';
 import type { Timeframe, ContractType } from '../composables/useSettings';
+import { optionsHistoryStart, type ExpiryMode } from '../lib/optionExpiry';
+import { etFormat } from '../lib/time';
 
 const props = defineProps<{ tab: Tab; isActive: boolean }>();
 
@@ -20,6 +22,20 @@ const watchlists = useWatchlists();
 const settings = computed(() => props.tab.state as ReplayTabState);
 const explorer = useExplorer(() => settings.value, () => props.isActive);
 const newsOpen = ref(false);
+
+// The wall the chain gates on, for the panel's notice. Read once per mount: it
+// only moves at midnight, and the chain re-reads it on every gate check anyway.
+const historyStart = optionsHistoryStart();
+
+// EntryPanel takes a preformatted label because the Watchlist tab's timeframe is
+// a CompareTf; the entry pin wins over the replay cursor, as the price does.
+const entryTimeLabel = computed(() => {
+    const tsSec = explorer.entry.value?.tsSec
+        ?? (explorer.currentReplayBar.value ? Math.floor(explorer.currentReplayBar.value.t / 1000) : null);
+    return tsSec === null ? '—' : etFormat(tsSec, settings.value.timeframe);
+});
+const entryDate = computed(() =>
+    explorer.entry.value ? etFormat(explorer.entry.value.tsSec, 'daily') : '');
 
 function patch(partial: Partial<ReplayTabState>) {
     tabs.patchState(props.tab.id, partial);
@@ -40,7 +56,7 @@ function setDate(v: string) { if (v) { patch({ date: v }); void explorer.loadUnd
 function setSymbol(v: string) { if (v) { patch({ symbol: v }); void explorer.loadUnderlying(); } }
 function setTimeframe(v: Timeframe) {
     explorer.underlyingBars.value = [];
-    explorer.entry.value = null;
+    explorer.clearEntry();
     explorer.mc.value = null;
     patch({
         timeframe: v,
@@ -53,7 +69,14 @@ function setTimeframe(v: Timeframe) {
 }
 function setReplayEnabled(v: boolean) { patch({ replay: { ...settings.value.replay, enabled: v } }); }
 function setReplaySpeed(v: number) { patch({ replay: { ...settings.value.replay, speedSec: v } }); }
-function onSetType(t: ContractType) { explorer.setType(t); patch({ ctype: t }); }
+function onSetType(t: ContractType) { void explorer.setType(t); patch({ ctype: t }); }
+// Persisted AFTER resolution, not before: setExpiryMode refuses a 0DTE press when
+// the entry date has no such contract, and patching the request would store a mode
+// the chain never adopted.
+async function onSetExpiryMode(m: ExpiryMode) {
+    await explorer.setExpiryMode(m);
+    patch({ expiryMode: explorer.expiryMode.value });
+}
 function onBeginReplayTrade(t: ContractType) { explorer.beginReplayTrade(t); patch({ ctype: t }); }
 
 // The remaining four handlers today's TopBar template binds (App.vue:130-135).
@@ -117,18 +140,31 @@ defineExpose({ explorer, getSettings: () => settings.value });
             <aside class="sidebar">
                 <EntryPanel
                     v-if="settings.replay.enabled || explorer.entry.value"
+                    :symbol="settings.symbol"
                     :entry="explorer.entry.value"
                     :ctype="explorer.ctype.value"
+                    :expiry-mode="explorer.expiryMode.value"
+                    :expirations="explorer.expirations.value"
+                    :expiry="explorer.expiry.value"
                     :strikes="explorer.strikes.value"
                     :strike="explorer.strike.value"
                     :entry-opt-price="explorer.entryOptPrice.value"
-                    :timeframe="settings.timeframe"
+                    :time-label="entryTimeLabel"
                     :replay-mode="settings.replay.enabled"
                     :position-open="explorer.activeTradeId.value !== null"
-                    :current-ts-sec="explorer.currentReplayBar.value ? Math.floor(explorer.currentReplayBar.value.t / 1000) : null"
-                    :current-spy-price="explorer.currentReplayBar.value?.c ?? null"
+                    :current-price="explorer.currentReplayBar.value?.c ?? null"
+                    :before-history-start="explorer.beforeHistoryStart.value"
+                    :history-start="historyStart"
+                    :expirations-truncated="explorer.expirationsTruncated.value"
+                    :strikes-truncated="explorer.strikesTruncated.value"
+                    :bars-truncated="explorer.barsTruncated.value"
+                    :loading-chain="explorer.loadingChain.value"
+                    :chain-error="explorer.chainError.value"
                     @begin-trade="onBeginReplayTrade"
                     @set-type="onSetType"
+                    @set-expiry-mode="onSetExpiryMode"
+                    @retry="explorer.retry"
+                    @select-expiry="explorer.selectExpiry"
                     @select-strike="explorer.selectStrike"
                     @confirm-trade="explorer.confirmReplayTrade"
                 />
@@ -147,7 +183,7 @@ defineExpose({ explorer, getSettings: () => settings.value });
                     :hover-price="explorer.hoverPrice.value"
                     :n-contracts="explorer.nContracts.value"
                     :capital="explorer.capital.value"
-                    :timeframe="settings.timeframe"
+                    :entry-date="entryDate"
                     :closable="settings.replay.enabled && explorer.activeTradeId.value !== null"
                     @close="explorer.closeReplayTrade"
                 />
@@ -186,7 +222,13 @@ defineExpose({ explorer, getSettings: () => settings.value });
    flex:1 — without these the chart pane collapses to zero height. */
 .replay-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .main { flex: 1; display: flex; min-height: 0; padding: 12px; gap: 10px; }
-.sidebar { width: 340px; flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; }
+/* overflow-y: the option panel is tall (expiration list + up to 321 strikes) and
+   .app is height:100% overflow:hidden, so without its own scroller the panel
+   simply extends past the bottom of the window with no way to reach it. */
+.sidebar {
+    width: 340px; flex-shrink: 0; display: flex; flex-direction: column; gap: 10px;
+    min-height: 0; overflow-y: auto;
+}
 .placeholder {
     flex: 1; background: var(--surface);
     border: 1px dashed var(--border); border-radius: var(--r);

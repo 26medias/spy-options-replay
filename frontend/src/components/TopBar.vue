@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { Settings, Timeframe } from '../composables/useSettings';
-import { maxAvailableDate, previousTradingDay, nextTradingDay } from '../lib/time';
+import { minAvailableDate, maxAvailableDate, previousTradingDay, nextTradingDay } from '../lib/time';
 
 const props = defineProps<{
     settings: Settings;
@@ -32,6 +32,9 @@ const emit = defineEmits<{
 // Computed at component setup. The cutoff (10pm ET) is rare enough to justify
 // asking the user to refresh if they keep the app open across it.
 const maxDate = computed(() => maxAvailableDate());
+// The input had a `:max` but no lower bound, so the picker offered — and
+// `navigate(-1)` walked to — dates upstream serves nothing for.
+const minDate = minAvailableDate();
 
 function setTimeframe(tf: Timeframe) {
     if (props.settings.timeframe === tf) return;
@@ -80,6 +83,7 @@ function navigate(direction: -1 | 1) {
                 class="date"
                 type="date"
                 :value="settings.date"
+                :min="minDate"
                 :max="maxDate"
                 :disabled="dailyLocked"
                 :title="dailyLocked ? 'Daily view shows the last year — date is set automatically' : ''"

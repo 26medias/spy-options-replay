@@ -26,30 +26,38 @@ export function fetchUnderlying(symbol: string, date: string, timeframe: 'minute
     return get<Bar[]>(`/underlying?date=${date}&timeframe=${timeframe}&symbol=${symbol}`);
 }
 
-export function fetchExpiry(symbol: string, date: string, timeframe: 'minute' | 'daily'): Promise<string> {
-    return get<string>(`/expiry?date=${date}&timeframe=${timeframe}&symbol=${symbol}`);
+export type ExpirationsResponse = { expirations: string[]; truncated: boolean };
+export type StrikesResponse = { strikes: number[]; truncated: boolean };
+export type OptionSeriesResponse = { bars: Bar[]; expiry: string; truncated: boolean };
+
+export function fetchExpirations(
+    symbol: string, date: string, near: number, signal?: AbortSignal,
+): Promise<ExpirationsResponse> {
+    return get<ExpirationsResponse>(
+        `/expirations?symbol=${encodeURIComponent(symbol)}&date=${date}&near=${near}`, signal);
 }
 
 export function fetchStrikes(
-    symbol: string,
-    date: string,
-    expiry: string,
-    near: number,
-    type: 'call' | 'put',
-): Promise<number[]> {
-    return get<number[]>(
-        `/strikes?date=${date}&expiry=${expiry}&near=${near}&type=${type}&symbol=${symbol}`,
-    );
+    symbol: string, date: string, expiry: string, type: 'call' | 'put', signal?: AbortSignal,
+): Promise<StrikesResponse> {
+    // `near` is gone: the route no longer bands around spot, and ATM is computed
+    // on this side from the entry price.
+    return get<StrikesResponse>(
+        `/strikes?symbol=${encodeURIComponent(symbol)}&date=${date}&expiry=${expiry}&type=${type}`, signal);
 }
 
 export function fetchOption(
-    ticker: string,
-    fromDate: string,
-    timeframe: 'minute' | 'daily',
+    ticker: string, fromDate: string, timeframe: 'minute' | 'daily', signal?: AbortSignal,
 ): Promise<OptionResponse> {
     return get<OptionResponse>(
-        `/option?ticker=${ticker}&from_date=${fromDate}&timeframe=${timeframe}`,
-    );
+        `/option?ticker=${encodeURIComponent(ticker)}&from_date=${fromDate}&timeframe=${timeframe}`, signal);
+}
+
+export function fetchOptionSeries(
+    ticker: string, date: string, tf: CompareTf, signal?: AbortSignal,
+): Promise<OptionSeriesResponse> {
+    return get<OptionSeriesResponse>(
+        `/option-series?ticker=${encodeURIComponent(ticker)}&date=${date}&tf=${tf}`, signal);
 }
 
 export type McPoint = { t: number; v: number };

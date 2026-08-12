@@ -2,9 +2,10 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 
 import { underlying } from './routes/underlying.js';
-import { expiry } from './routes/expiry.js';
+import { expirations } from './routes/expirations.js';
 import { strikes } from './routes/strikes.js';
 import { option } from './routes/option.js';
+import { optionSeries } from './routes/optionSeries.js';
 import { marketcycle } from './routes/marketcycle.js';
 import { quotes } from './routes/quotes.js';
 import { news } from './routes/news.js';
@@ -23,9 +24,10 @@ app.use('*', cors({
 
 app.get('/', (c) => c.text('findata-api ok'));
 app.route('/underlying', underlying);
-app.route('/expiry', expiry);
+app.route('/expirations', expirations);
 app.route('/strikes', strikes);
 app.route('/option', option);
+app.route('/option-series', optionSeries);
 app.route('/marketcycle', marketcycle);
 app.route('/news', news);
 app.route('/quotes', quotes);

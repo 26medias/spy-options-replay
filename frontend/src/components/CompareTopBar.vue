@@ -26,6 +26,7 @@ const emit = defineEmits<{
     'update:showIndexPrice':  [v: boolean];
     'update:showSymbolMc':    [v: boolean];
     'update:showIndexMc':     [v: boolean];
+    'update:showOption':      [v: boolean];
     'update:watchlistOpen':   [v: boolean];
 }>();
 
@@ -110,6 +111,8 @@ const skippedDetail = computed(() =>
                 @click="$emit('update:showSymbolMc', !settings.showSymbolMc)">MC sym</button>
             <button class="tog" :class="{ on: settings.showIndexMc }"
                 @click="$emit('update:showIndexMc', !settings.showIndexMc)">MC idx</button>
+            <button class="tog" :class="{ on: settings.showOption }"
+                @click="$emit('update:showOption', !settings.showOption)">Option</button>
         </div>
 
         <button class="tog" :class="{ on: watchlistOpen }"
