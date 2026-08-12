@@ -8,6 +8,7 @@ import {
 import type { Bar, McPoint } from '../composables/useApi';
 import type { EntryPoint } from '../composables/useOptionChain';
 import type { CompareTf } from '../lib/timeframes';
+import type { ChartRange } from '../composables/useSettings';
 import { comparePaneLayout } from '../lib/chartPanes';
 import { gradientColor } from '../lib/mcColor';
 import { etFormatTf } from '../lib/time';
@@ -28,12 +29,15 @@ const props = defineProps<{
     showIndexMc:     boolean;
     showOption:      boolean;
     dataVersion: number;
+    /** Restored viewport; null means fit to content on first data. */
+    savedRange:  ChartRange | null;
     isActive:    boolean;
 }>();
 
 const emit = defineEmits<{
     'select-entry': [barIdx: number];
     'hover-price':  [v: number | null];
+    'update:range': [r: ChartRange];
 }>();
 
 const container = ref<HTMLDivElement | null>(null);
@@ -187,7 +191,84 @@ const area = (bars: Bar[]): AreaData[] => {
     });
 };
 
-let lastFitVersion = -1;
+/**
+ * Viewport policy, matching TradingView: the user's zoom/pan is the sticky state,
+ * NOT the data. It is established once — from the saved range if there is one, by
+ * fitting if there is not — and after that a reload never moves it. Refitting on
+ * every `dataVersion` bump is what threw the view away on each symbol, date or
+ * timeframe change.
+ */
+let viewEstablished = false;
+let lastSeenVersion = -1;
+/** Non-zero while WE are moving the scale, so the echo is not persisted as a user pan. */
+let programmatic = 0;
+let emitTimer: ReturnType<typeof setTimeout> | null = null;
+
+function dataSpan(): ChartRange | null {
+    const b = props.symbolBars;
+    if (!b.length) return null;
+    return { from: Math.floor(b[0].t / 1000), to: Math.floor(b[b.length - 1].t / 1000) };
+}
+
+const overlaps = (a: ChartRange, b: ChartRange) => a.to >= b.from && a.from <= b.to;
+
+function currentRange(): ChartRange | null {
+    const r = chart?.timeScale().getVisibleRange();
+    return r ? { from: Number(r.from), to: Number(r.to) } : null;
+}
+
+function runProgrammatic(fn: () => void) {
+    programmatic++;
+    fn();
+    // Released after the scale settles, so the resulting range event is ignored.
+    requestAnimationFrame(() => { programmatic = Math.max(0, programmatic - 1); });
+}
+
+function applyRange(r: ChartRange) {
+    runProgrammatic(() => chart?.timeScale()
+        .setVisibleRange({ from: r.from as UTCTimestamp, to: r.to as UTCTimestamp }));
+}
+
+function fitNow() {
+    runProgrammatic(() => chart?.timeScale().fitContent());
+}
+
+function ensureView() {
+    if (!chart) return;
+    const span = dataSpan();
+    if (!span) return;                                  // nothing drawn yet
+
+    if (!viewEstablished) {
+        // Only restore a saved viewport that still intersects the data; a tab saved
+        // on a five-year daily window would otherwise leave a 14-day 1m chart blank.
+        if (props.savedRange && overlaps(props.savedRange, span)) applyRange(props.savedRange);
+        else fitNow();
+        viewEstablished = true;
+        lastSeenVersion = props.dataVersion;
+        return;
+    }
+
+    if (props.dataVersion !== lastSeenVersion) {
+        lastSeenVersion = props.dataVersion;
+        const cur = currentRange();
+        // Keep the view across reloads. Refit only when the new series does not
+        // reach it at all — a symbol listed after the visible window, say — where
+        // holding the view would show an empty chart with no way to tell why.
+        if (!cur || !overlaps(cur, span)) fitNow();
+    }
+}
+
+/** Persist zoom/pan, debounced: a drag fires this on every frame. */
+function onRangeMoved() {
+    updateEntryLine();
+    if (programmatic > 0) return;
+    if (emitTimer) clearTimeout(emitTimer);
+    emitTimer = setTimeout(() => {
+        emitTimer = null;
+        const r = currentRange();
+        if (r) emit('update:range', r);
+    }, 400);
+}
 
 function applyAll() {
     symbolSeries?.setData(candles(props.symbolBars));
@@ -195,12 +276,7 @@ function applyAll() {
     symbolMcSeries?.setData(mcLine(props.symbolMc));
     indexMcSeries?.setData(mcLine(props.indexMc));
     optSeries?.setData(area(props.optBars));
-    // /series and /index land independently; refit only on a symbol load, or the
-    // axis jumps twice per reload. Both share one window, so this is correct.
-    if (props.dataVersion !== lastFitVersion) {
-        chart?.timeScale().fitContent();
-        lastFitVersion = props.dataVersion;
-    }
+    ensureView();
     updateEntryLine();
 }
 
@@ -225,7 +301,7 @@ function makeChart() {
     });
 
     // Pan/zoom moves the entry marker; without this it sticks to a stale pixel.
-    chart.timeScale().subscribeVisibleTimeRangeChange(updateEntryLine);
+    chart.timeScale().subscribeVisibleTimeRangeChange(onRangeMoved);
 
     // Drives StatsPanel's "Value at hover" row, as ChartStack does on the replay tab.
     chart.subscribeCrosshairMove((param) => {
@@ -272,13 +348,13 @@ function rebuild(preserveRange = true) {
     clearRefs();
     makeChart();
     applyAll();
-    if (timeRange) chart?.timeScale().setVisibleRange(timeRange);
-    else if (logical) chart?.timeScale().setVisibleLogicalRange(logical);
+    if (timeRange) runProgrammatic(() => chart?.timeScale().setVisibleRange(timeRange));
+    else if (logical) runProgrammatic(() => chart?.timeScale().setVisibleLogicalRange(logical));
     updateEntryLine();
 }
 
 onMounted(() => { makeChart(); applyAll(); });
-onBeforeUnmount(() => { chart?.remove(); clearRefs(); });
+onBeforeUnmount(() => { if (emitTimer) clearTimeout(emitTimer); chart?.remove(); clearRefs(); });
 
 watch(() => props.symbolBars, applyAll, { deep: false });
 watch(() => props.indexBars,  applyAll, { deep: false });
@@ -299,7 +375,7 @@ watch(() => [props.showSymbolPrice, props.showIndexPrice, props.showSymbolMc,
 // The price lines are bound to symbolSeries at creation, so a new selection can
 // only be drawn by rebuilding.
 watch(() => [props.entry, props.strike, props.entryOptPrice], () => { if (chart) rebuild(); });
-watch(() => props.tf, () => rebuild(false));
+watch(() => props.tf, () => rebuild());
 watch(() => props.entry, updateEntryLine);
 
 // `v-show` leaves a hidden tab at 0x0, so autoSize's observer records nothing and

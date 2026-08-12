@@ -134,6 +134,8 @@ const indexEmpty = computed(() =>
                     :is-active="isActive"
                     @select-entry="onSelectEntry"
                     @hover-price="(v) => (hoverPrice = v)"
+                    :saved-range="settings.chartRange ?? null"
+                    @update:range="(r) => patch({ chartRange: r })"
                 />
                 <div v-if="indexEmpty" class="note">
                     {{ memberSymbols.length

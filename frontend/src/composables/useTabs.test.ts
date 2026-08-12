@@ -242,6 +242,33 @@ describe('watchlist tab state', () => {
         expect(t.title(t.tabs.value[0])).toBe('☰ SPY');
     });
 
+
+    it('persists a saved chart viewport, which also has no default', async () => {
+        // Same trap as expiryMode: the watchlist allow-list is built from
+        // WATCHLIST_DEFAULTS, and chartRange deliberately has no default
+        // (undefined = "never zoomed", which is what makes the chart fit content).
+        // Derived from the defaults alone it would be stripped on every load and the
+        // zoom would never survive a restart.
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        vi.spyOn(desktop, 'tabsList').mockResolvedValue([
+            {
+                id: 'w1', kind: 'watchlist', position: 0,
+                state: JSON.stringify({
+                    symbol: 'SPY', tf: '1d',
+                    chartRange: { from: 1700000000, to: 1800000000 },
+                    name: 'legacy',
+                }),
+            },
+        ]);
+        const t = useTabs();
+        await t.init();
+        expect(t.tabs.value[0].state).toMatchObject({
+            chartRange: { from: 1700000000, to: 1800000000 },
+        });
+        expect(t.tabs.value[0].state).not.toHaveProperty('name');
+    });
+
     it('keeps a chosen expiryMode, which has no default to derive the allow-list from', async () => {
         // The allow-list is built from WATCHLIST_DEFAULTS, and expiryMode is
         // deliberately absent there (undefined = "never chosen", which is what lets

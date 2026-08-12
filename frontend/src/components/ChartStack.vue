@@ -22,6 +22,7 @@ import {
     type LogicalRange,
 } from 'lightweight-charts';
 import type { Bar, McResponse } from '../composables/useApi';
+import type { ChartRange } from '../composables/useSettings';
 import type { EntryPoint, TradeRecord } from '../composables/useExplorer';
 import { chartPaneLayout } from '../lib/chartPanes';
 import { gradientColor } from '../lib/mcColor';
@@ -42,6 +43,8 @@ const props = defineProps<{
     canSelectEntry: boolean;
     /** Bumped by useExplorer on a fresh fetch — triggers a one-time refit. */
     dataVersion: number;
+    /** Restored viewport; null means fit to content on first data. */
+    savedRange:  ChartRange | null;
     /** False while this tab is hidden behind `v-show` (display: none). */
     isActive: boolean;
 }>();
@@ -49,6 +52,7 @@ const props = defineProps<{
 const emit = defineEmits<{
     'select-entry': [barIdx: number];
     'hover-price':  [price: number | null];
+    'update:range': [r: ChartRange];
 }>();
 
 const container = ref<HTMLDivElement | null>(null);
@@ -239,7 +243,7 @@ function makeChart() {
         emit('hover-price', data?.value ?? null);
     });
 
-    chart.timeScale().subscribeVisibleTimeRangeChange(updateOverlayLines);
+    chart.timeScale().subscribeVisibleTimeRangeChange(onRangeMoved);
 }
 
 function clearChartRefs() {
@@ -271,7 +275,8 @@ function populateChart() {
 
 function rebuildChart(preserveVisibleRange = true) {
     if (!container.value) return;
-    const visibleRange: LogicalRange | null = preserveVisibleRange
+    const timeRange = preserveVisibleRange ? chart?.timeScale().getVisibleRange() ?? null : null;
+    const visibleRange: LogicalRange | null = preserveVisibleRange && !timeRange
         ? chart?.timeScale().getVisibleLogicalRange() ?? null
         : null;
 
@@ -281,8 +286,9 @@ function rebuildChart(preserveVisibleRange = true) {
     makeChart();
     populateChart();
 
-    if (visibleRange) {
-        chart?.timeScale().setVisibleLogicalRange(visibleRange);
+    if (timeRange) runProgrammatic(() => chart?.timeScale().setVisibleRange(timeRange));
+    else if (visibleRange) {
+        runProgrammatic(() => chart?.timeScale().setVisibleLogicalRange(visibleRange));
         updateOverlayLines();
     }
 
@@ -292,10 +298,65 @@ function rebuildChart(preserveVisibleRange = true) {
     }
 }
 
-// Tracks the last `dataVersion` we've fit-to. Bumped only by `loadUnderlying`, so
-// replay ticks (which grow `underlyingBars` without changing dataVersion) reuse
-// the user's current pan/zoom; a fresh load triggers exactly one refit.
-let lastFitVersion = -1;
+// Viewport policy, matching TradingView and CompareChart: the user's zoom/pan is
+// the sticky state, not the data. Established once, then a reload never moves it.
+let viewEstablished = false;
+let lastSeenVersion = -1;
+let programmatic = 0;
+let emitTimer: ReturnType<typeof setTimeout> | null = null;
+
+function dataSpan(): ChartRange | null {
+    const b = props.underlyingBars;
+    if (!b.length) return null;
+    return { from: Math.floor(b[0].t / 1000), to: Math.floor(b[b.length - 1].t / 1000) };
+}
+const overlaps = (a: ChartRange, b: ChartRange) => a.to >= b.from && a.from <= b.to;
+function currentRange(): ChartRange | null {
+    const r = chart?.timeScale().getVisibleRange();
+    return r ? { from: Number(r.from), to: Number(r.to) } : null;
+}
+function runProgrammatic(fn: () => void) {
+    programmatic++;
+    fn();
+    requestAnimationFrame(() => { programmatic = Math.max(0, programmatic - 1); });
+}
+function ensureView() {
+    if (!chart) return;
+    const span = dataSpan();
+    if (!span) return;
+    if (!viewEstablished) {
+        // A minute chart spans one day and a daily chart a year, so a range saved
+        // on one is usually unusable on the other -- the overlap check falls back
+        // to fitting without needing to special-case the timeframe.
+        if (props.savedRange && overlaps(props.savedRange, span)) {
+            runProgrammatic(() => chart?.timeScale().setVisibleRange({
+                from: props.savedRange!.from as UTCTimestamp,
+                to: props.savedRange!.to as UTCTimestamp,
+            }));
+        } else {
+            runProgrammatic(() => chart?.timeScale().fitContent());
+        }
+        viewEstablished = true;
+        lastSeenVersion = props.dataVersion;
+        return;
+    }
+    if (props.dataVersion !== lastSeenVersion) {
+        lastSeenVersion = props.dataVersion;
+        const cur = currentRange();
+        if (!cur || !overlaps(cur, span)) runProgrammatic(() => chart?.timeScale().fitContent());
+    }
+}
+function onRangeMoved() {
+    updateOverlayLines();
+    if (programmatic > 0) return;
+    if (emitTimer) clearTimeout(emitTimer);
+    emitTimer = setTimeout(() => {
+        emitTimer = null;
+        const r = currentRange();
+        if (r) emit('update:range', r);
+    }, 400);
+}
+
 
 function applySpyData() {
     if (!spySeries) return;
@@ -304,10 +365,7 @@ function applySpyData() {
         open: b.o, high: b.h, low: b.l, close: b.c,
     }));
     spySeries.setData(data);
-    if (props.dataVersion !== lastFitVersion) {
-        chart?.timeScale().fitContent();
-        lastFitVersion = props.dataVersion;
-    }
+    ensureView();
 }
 
 function applyMarkers() {

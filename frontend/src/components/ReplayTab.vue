@@ -136,7 +136,9 @@ defineExpose({ explorer, getSettings: () => settings.value });
                 :is-active="isActive"
                 @select-entry="explorer.selectEntry"
                 @hover-price="explorer.setHoverPrice"
-            />
+                    :saved-range="settings.chartRange ?? null"
+                    @update:range="(r) => patch({ chartRange: r })"
+                />
             <aside class="sidebar">
                 <EntryPanel
                     v-if="settings.replay.enabled || explorer.entry.value"

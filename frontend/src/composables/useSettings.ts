@@ -2,6 +2,14 @@ import { todayISO } from '../lib/time';
 import { type CompareTf } from '../lib/timeframes';
 import { type ExpiryMode } from '../lib/optionExpiry';
 
+/**
+ * A saved chart viewport, in UTC seconds. Optional everywhere: `undefined` means
+ * "never panned/zoomed", which is what tells the chart to fit content instead of
+ * restoring. Kept flat (two numbers) so it survives the JSON round-trip through
+ * `tabs.state` unchanged.
+ */
+export interface ChartRange { from: number; to: number }
+
 export type Timeframe    = 'minute' | 'daily';
 export type ContractType = 'call' | 'put';
 
@@ -30,6 +38,8 @@ export interface Settings {
      * so mergeDefaults tolerates a tab persisted before this field existed.
      */
     expiryMode?: ExpiryMode;
+    /** Saved zoom/pan. Undefined until the user moves the chart. */
+    chartRange?: ChartRange;
 }
 
 export const DEFAULTS: Settings = {
@@ -67,6 +77,8 @@ export interface WatchlistTabState {
     ctype:  ContractType;
     /** Optional so a tab persisted before this field existed still merges. */
     expiryMode?: ExpiryMode;
+    /** Saved zoom/pan. Undefined until the user moves the chart. */
+    chartRange?: ChartRange;
     /** Mirrors ReplayTabState so WatchlistPanel.vue is reused unmodified. */
     watchlistOpen: boolean;
     watchlistSelectedIds: string[] | null;

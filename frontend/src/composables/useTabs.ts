@@ -33,7 +33,7 @@ function defaultsFor(kind: TabKind): TabState {
  *  resolve intraday to 0DTE. Deriving the allow-list from the defaults alone would
  *  therefore strip it on every load — the field would be written and never survive
  *  a restart. */
-const WATCHLIST_KEYS = new Set([...Object.keys(WATCHLIST_DEFAULTS), 'expiryMode']);
+const WATCHLIST_KEYS = new Set([...Object.keys(WATCHLIST_DEFAULTS), 'expiryMode', 'chartRange']);
 
 function hydrate(kind: TabKind, raw: string): TabState {
     let parsed: Record<string, unknown> = {};
