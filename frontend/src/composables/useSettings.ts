@@ -1,4 +1,5 @@
 import { todayISO } from '../lib/time';
+import { type CompareTf } from '../lib/timeframes';
 
 export type Timeframe    = 'minute' | 'daily';
 export type ContractType = 'call' | 'put';
@@ -46,7 +47,18 @@ export interface ReplayTabState extends Settings {
      */
     watchlistSelectedIds: string[] | null;
 }
-export interface WatchlistTabState { name: string }
+export interface WatchlistTabState {
+    symbol: string;
+    date:   string;
+    tf:     CompareTf;
+    showSymbolPrice: boolean;
+    showIndexPrice:  boolean;
+    showSymbolMc:    boolean;
+    showIndexMc:     boolean;
+    /** Mirrors ReplayTabState so WatchlistPanel.vue is reused unmodified. */
+    watchlistOpen: boolean;
+    watchlistSelectedIds: string[] | null;
+}
 
 export const REPLAY_DEFAULTS: ReplayTabState = {
     ...DEFAULTS,
@@ -55,4 +67,19 @@ export const REPLAY_DEFAULTS: ReplayTabState = {
     watchlistOpen: true,
     watchlistSelectedIds: null,
 };
-export const WATCHLIST_DEFAULTS: WatchlistTabState = { name: 'Watchlist' };
+/**
+ * MUST STAY FLAT. defaultsFor() shallow-spreads this, so any array or object
+ * literal here is shared by every tab created in the session. `null` is safe;
+ * createTab() assigns a fresh [] for watchlist tabs.
+ */
+export const WATCHLIST_DEFAULTS: WatchlistTabState = {
+    symbol: 'SPY',
+    date:   todayISO(),
+    tf:     '1d',
+    showSymbolPrice: true,
+    showIndexPrice:  true,
+    showSymbolMc:    true,
+    showIndexMc:     true,
+    watchlistOpen: true,
+    watchlistSelectedIds: null,
+};

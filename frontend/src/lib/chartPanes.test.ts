@@ -68,3 +68,23 @@ describe('chartPaneLayout', () => {
 		});
 	});
 });
+
+import { comparePaneLayout } from './chartPanes';
+
+describe('comparePaneLayout', () => {
+	it('numbers all four panes in order when everything is shown', () => {
+		expect(comparePaneLayout({
+			showSymbolPrice: true, showIndexPrice: true, showSymbolMc: true, showIndexMc: true,
+		})).toEqual({ symbolPrice: 0, indexPrice: 1, symbolMc: 2, indexMc: 3 });
+	});
+	it('renumbers the survivors rather than leaving a gap', () => {
+		expect(comparePaneLayout({
+			showSymbolPrice: false, showIndexPrice: true, showSymbolMc: false, showIndexMc: true,
+		})).toEqual({ symbolPrice: null, indexPrice: 0, symbolMc: null, indexMc: 1 });
+	});
+	it('nulls everything when all four are hidden', () => {
+		expect(comparePaneLayout({
+			showSymbolPrice: false, showIndexPrice: false, showSymbolMc: false, showIndexMc: false,
+		})).toEqual({ symbolPrice: null, indexPrice: null, symbolMc: null, indexMc: null });
+	});
+});

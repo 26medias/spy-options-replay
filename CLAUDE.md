@@ -77,9 +77,28 @@ The sidecar contract:
 - Keeps `hono/cors` with a literal allow-list. The webview's origin is `tauri://localhost`, so every request to the sidecar is **cross-origin**; deleting the middleware fails every chart load with an opaque network error.
 - Self-terminates when `FINDATA_PARENT_PID` disappears. `tauri-plugin-shell` only kills children on clean exit paths, so SIGKILL of the shell would otherwise orphan it.
 
-All upstream calls go through `src/massive.ts:massive()`, which converts non-2xx responses into `HTTPException`s. Routes: `/underlying`, `/expiry`, `/strikes`, `/option`, `/marketcycle`, `/quotes`, `/news`.
+All upstream calls go through `src/massive.ts:massive()`, which converts non-2xx responses into `HTTPException`s. Routes: `/underlying`, `/expiry`, `/strikes`, `/option`, `/marketcycle`, `/quotes`, `/news`, `/series`, `/index`.
 
 `src/lib/marketcycle.ts` is a faithful TypeScript port of a Python pandas indicator (`ress/marketcycle.py`, not in this repo). It must stay numerically equivalent — RSI uses pandas-style `ewm(adjust=True, ignore_na=False)`, not Wilder's smoothing. `tests/fixtures/mc-golden.json` pins it at 1e-9; if you change indicator math, regenerate the fixture or expect failures.
+
+`src/lib/basket.ts` builds the Watchlist tab's equal-weight index. Two rules carry
+its correctness and must not be relaxed: a **quorum grid** (only timestamps where
+≥ half the members printed; leading below-quorum points trimmed) and **both
+endpoints** (a member contributes only with a bar at `t` *and* the previous grid
+point). Without the quorum a thin member that doubles moves the index by nothing,
+two thin members with disjoint prints yield a dead-flat line, and one member's
+lone early bar rescales the whole chain. Without both-endpoints, a halted member's
+catch-up lands as a one-bar spike.
+
+Upstream aggregate calls send `limit: 50000, sort: 'desc', adjusted: 'true'`.
+Each value is load-bearing: `limit` is a budget of *base aggregates scanned*
+(minutes for minute/hour timespans), so a small value silently returns nothing;
+`desc` makes scan overflow cost the oldest bars instead of the newest, and the
+route reverses to ascending because `setData` demands it; `adjusted` prevents a
+split from entering the index as a −90% one-bar return. The account serves five
+years of history, and intraday timeframes are filtered to the regular session
+(`src/lib/session.ts`) because extended-hours print density varies ~30× across a
+sector list, which would silently weight the index by liquidity.
 
 The backend uses `.js` import suffixes throughout (ESM-emit requirement) — leave them in TS source. **No native addons and no CJS-only dependencies**: the sidecar ships as an esbuild ESM bundle, and a dynamic `require()` inside one throws at runtime (this is what removing `dotenv` fixed).
 
@@ -97,6 +116,13 @@ A single `Connection` behind `State<Mutex<Connection>>` — `rusqlite::Connectio
 - `composables/useTabs.ts` — a `createGlobalState` singleton owning the ordered tab list and active id. A **failed** `tabs_list` sets `status='error'` and creates nothing; conflating it with an empty list would orphan the user's workspace behind a persisted default tab. Unparseable `state` keeps the tab and hydrates from defaults. The date clamp (`maxAvailableDate()`) runs on both create and restore. Writes are debounced ~400 ms per tab through a serialized chain; close cancels the pending write, and failures retry with capped backoff.
 - `composables/useExplorer.ts` — one instance **per replay tab**. Loading is staged: `loadUnderlying → selectEntry → loadStrikes → selectStrike → loadOption`. Its `strikesSeq` / `optionSeq` / `underlyingSeq` guards are **per-instance, inside the factory closure** — at module scope a fetch in tab B would invalidate tab A's in-flight response, and since the `finally` that clears `loading` is behind the same check, tab A would sit at a permanent spinner with no error. `tradeSeq` moved with them but is an id suffix, not a guard. Suspension is driven by an `isActive` getter and tracked separately from `playing`, which is user-visible state.
 - `composables/useWatchlists.ts` — a `createGlobalState` singleton serving N panels. **Which groups are shown is per-tab** (`ReplayTabState.watchlistSelectedIds`), so two replay tabs can watch different sectors; what stays global is the list data, the refresh toggle and per-group collapse. Each visible panel calls `registerConsumer(() => symbols)` and the store polls the **union** on one timer (`useDocumentVisibility` is window-level and cannot see a `v-show`n tab). The registered callback must read *reactive* state — `symbolUnion` is a computed that invokes it, so a getter closing over a plain variable would silently never update the poll set. `quotesSeq` stays module-level precisely because there is exactly one store instance.
+- `composables/useCompare.ts` — one instance **per watchlist tab**, with the same
+  per-instance seq-guard discipline as `useExplorer`. It also holds an
+  `AbortController` per fetch kind: a seq guard discards a response but does not
+  stop the work, so without it clicking through six timeframes leaves six
+  requests in flight. The member-set watcher is gated on `isActive` and debounced
+  — `WatchlistPanel` offers inline symbol edits, so one keystroke in a shared
+  group would otherwise refetch the whole index once per open watchlist tab.
 - `composables/useDesktop.ts` — typed `invoke()` wrappers and the API base. The base is a **re-resolvable ref**, not a one-shot promise: the sidecar port is ephemeral and changes on respawn. It seeds from the `sidecar_status` command because failures emitted during Rust `setup()` fire before the webview registers listeners, and Tauri does not replay events.
 - `components/ReplayTab.vue` — must keep a **single root element**. Vue silently drops `v-show` on a multi-root component and every tab renders stacked. `defineExpose` exposes `getSettings: () => settings.value`, not the computed — `proxyRefs` unwraps top-level refs, so `inst.settings.value` would be `undefined`.
 

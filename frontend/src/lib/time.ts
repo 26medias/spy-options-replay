@@ -1,3 +1,5 @@
+import { isIntradayTf, type CompareTf } from './timeframes';
+
 const ET_TIME = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/New_York',
     hour: '2-digit',
@@ -132,4 +134,25 @@ export function etTimestamp(dateStr: string, hour: number, minute: number): numb
     const etHour = Number(ET_HOUR.format(naiveMs)) % 24;
     const offsetHours = (hour - etHour + 24) % 24;
     return Math.floor((naiveMs + offsetHours * 3600 * 1000) / 1000);
+}
+
+/** Axis/crosshair label for a comparison timeframe: time intraday, date otherwise. */
+export function etFormatTf(unixSec: number, tf: CompareTf): string {
+    return etFormat(unixSec, isIntradayTf(tf) ? 'minute' : 'daily');
+}
+
+/**
+ * Earliest date upstream serves. The account holds five years of history and the
+ * wall MOVES daily, so it is computed, never derived from a response — a date
+ * before the wall returns zero bars, leaving no earliest bar to read from.
+ */
+export function minAvailableDate(): string {
+    const [y, m, d] = todayISO().split('-').map(Number);
+    // Noon UTC pins the arithmetic clear of DST/midnight edges, as elsewhere here.
+    const dt = new Date(Date.UTC(y - 5, m - 1, d, 12, 0, 0));
+    return [
+        dt.getUTCFullYear(),
+        String(dt.getUTCMonth() + 1).padStart(2, '0'),
+        String(dt.getUTCDate()).padStart(2, '0'),
+    ].join('-');
 }

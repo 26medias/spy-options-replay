@@ -106,7 +106,7 @@ describe('useTabs', () => {
         await t.init();
         expect(t.title(t.tabs.value[0])).toBe('▶ SPY');
         const w = await t.createTab('watchlist');
-        expect(t.title(t.tabs.value.find((x) => x.id === w)!)).toBe('☰ Watchlist');
+        expect(t.title(t.tabs.value.find((x) => x.id === w)!)).toBe('☰ SPY');
     });
 
     it('coalesces rapid patches into one write and cancels it on close', async () => {
@@ -182,5 +182,63 @@ describe('useTabs', () => {
         await vi.advanceTimersByTimeAsync(120_000);
         expect(spy).toHaveBeenCalledTimes(6);
         vi.useRealTimers();
+    });
+});
+
+describe('watchlist tab state', () => {
+    it('clamps the date on create, like a replay tab', async () => {
+        const { useTabs } = await fresh();
+        const { maxAvailableDate } = await import('../lib/time');
+        const t = useTabs();
+        await t.init();
+        const id = await t.createTab('watchlist');
+        const s = t.tabs.value.find((x) => x.id === id)!.state as { date: string };
+        expect(s.date).toBe(maxAvailableDate());
+    });
+
+    it('gives each new watchlist tab its OWN empty selection array', async () => {
+        // defaultsFor() shallow-spreads, so a literal [] in the defaults object
+        // would be shared by every tab created in the session.
+        const { useTabs } = await fresh();
+        const t = useTabs();
+        await t.init();
+        const a = await t.createTab('watchlist');
+        const b = await t.createTab('watchlist');
+        const sa = t.tabs.value.find((x) => x.id === a)!.state as { watchlistSelectedIds: string[] };
+        const sb = t.tabs.value.find((x) => x.id === b)!.state as { watchlistSelectedIds: string[] };
+        expect(sa.watchlistSelectedIds).toEqual([]);
+        expect(sb.watchlistSelectedIds).toEqual([]);
+        expect(sa.watchlistSelectedIds).not.toBe(sb.watchlistSelectedIds);
+    });
+
+    it('clamps a stale persisted date and an unknown tf on hydrate', async () => {
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        const { maxAvailableDate } = await import('../lib/time');
+        // vi.spyOn, NOT vi.mocked: this file does not vi.mock('./useDesktop'), and
+        // vi.mocked is only an identity cast — it type-checks and then throws
+        // "mockResolvedValue is not a function" at runtime. Matches line 31's pattern.
+        vi.spyOn(desktop, 'tabsList').mockResolvedValue([
+            { id: 'w1', kind: 'watchlist', position: 0,
+              state: JSON.stringify({ symbol: 'NVDA', date: '2099-01-01', tf: 'gone' }) },
+        ]);
+        const t = useTabs();
+        await t.init();
+        const s = t.tabs.value[0].state as { date: string; tf: string; symbol: string };
+        expect(s.date).toBe(maxAvailableDate());
+        expect(s.tf).toBe('1d');
+        expect(s.symbol).toBe('NVDA');   // valid persisted fields survive
+    });
+
+    it('drops the legacy `name` key from a migrated watchlist tab', async () => {
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        vi.spyOn(desktop, 'tabsList').mockResolvedValue([
+            { id: 'w1', kind: 'watchlist', position: 0, state: JSON.stringify({ name: 'Watchlist' }) },
+        ]);
+        const t = useTabs();
+        await t.init();
+        expect(t.tabs.value[0].state).not.toHaveProperty('name');
+        expect(t.title(t.tabs.value[0])).toBe('☰ SPY');
     });
 });

@@ -6,6 +6,7 @@ import {
     type ReplayTabState, type WatchlistTabState,
 } from './useSettings';
 import { maxAvailableDate } from '../lib/time';
+import { isCompareTf } from '../lib/timeframes';
 
 export type TabState = ReplayTabState | WatchlistTabState;
 export type Tab = { id: string; kind: TabKind; state: TabState };
@@ -24,6 +25,10 @@ function defaultsFor(kind: TabKind): TabState {
  * App.vue's onMounted; it must run for BOTH creation and restore, or a fresh
  * install before Polygon publishes (~22:00 ET) opens on a date with no data.
  */
+/** Keys a watchlist tab is allowed to persist. Anything else — notably the legacy
+ *  `name` — is dropped, or the spread below would keep writing it back forever. */
+const WATCHLIST_KEYS = new Set(Object.keys(WATCHLIST_DEFAULTS));
+
 function hydrate(kind: TabKind, raw: string): TabState {
     let parsed: Record<string, unknown> = {};
     try {
@@ -33,12 +38,22 @@ function hydrate(kind: TabKind, raw: string): TabState {
         // Unparseable state hydrates from defaults and KEEPS the tab — dropping
         // it would lose the workspace permanently once the shorter list persists.
     }
-    const state = { ...defaultsFor(kind), ...parsed } as TabState;
-    if (kind === 'replay') {
-        const s = state as ReplayTabState;
-        const max = maxAvailableDate();
-        if (!s.date || s.date > max) s.date = max;
+    if (kind === 'watchlist') {
+        parsed = Object.fromEntries(
+            Object.entries(parsed).filter(([k]) => WATCHLIST_KEYS.has(k)),
+        );
     }
+    const state = { ...defaultsFor(kind), ...parsed } as TabState;
+
+    // Both kinds carry a date now. A tab restored on a Saturday, or before the
+    // ~22:00 ET publish, would otherwise open on a date with no data.
+    const s = state as ReplayTabState & WatchlistTabState;
+    const max = maxAvailableDate();
+    if (!s.date || s.date > max) s.date = max;
+
+    // A persisted tf that was later renamed or removed would reach windowFor and 400.
+    if (kind === 'watchlist' && !isCompareTf(s.tf)) s.tf = WATCHLIST_DEFAULTS.tf;
+
     return state;
 }
 
@@ -141,7 +156,13 @@ export const useTabs = createGlobalState(() => {
     async function createTab(kind: TabKind): Promise<string> {
         const id = crypto.randomUUID();
         const state = defaultsFor(kind);
-        if (kind === 'replay') (state as ReplayTabState).date = maxAvailableDate();
+        (state as ReplayTabState & WatchlistTabState).date = maxAvailableDate();
+        if (kind === 'watchlist') {
+            // A fresh array per tab: the defaults object is shallow-spread, and
+            // `null` would mean "all groups" — 181 symbols for this user, which
+            // would hit the member cap and misrepresent a third of them as the whole.
+            (state as WatchlistTabState).watchlistSelectedIds = [];
+        }
         tabs.value = [...tabs.value, { id, kind, state }];
         setActive(id);
         // Structural writes are immediate — they must survive a hard kill.
@@ -181,7 +202,7 @@ export const useTabs = createGlobalState(() => {
     function title(tab: Tab): string {
         return tab.kind === 'replay'
             ? `▶ ${(tab.state as ReplayTabState).symbol}`
-            : `☰ ${(tab.state as WatchlistTabState).name}`;
+            : `☰ ${(tab.state as WatchlistTabState).symbol}`;
     }
 
     return { tabs, activeId, active, status, init, createTab, closeTab, setActive, patchState, flush, title };

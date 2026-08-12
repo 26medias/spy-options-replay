@@ -26,3 +26,28 @@ export function chartPaneLayout(visibility: ChartPaneVisibility): ChartPaneLayou
 
 	return { spy, volume, mcFast, mcMid, mcSlow, option };
 }
+
+export interface ComparePaneVisibility {
+	showSymbolPrice: boolean;
+	showIndexPrice:  boolean;
+	showSymbolMc:    boolean;
+	showIndexMc:     boolean;
+}
+
+export interface ComparePaneLayout {
+	symbolPrice: number | null;
+	indexPrice:  number | null;
+	symbolMc:    number | null;
+	indexMc:     number | null;
+}
+
+export function comparePaneLayout(visibility: ComparePaneVisibility): ComparePaneLayout {
+	let nextPane = 0;
+
+	const symbolPrice = visibility.showSymbolPrice ? nextPane++ : null;
+	const indexPrice  = visibility.showIndexPrice  ? nextPane++ : null;
+	const symbolMc    = visibility.showSymbolMc    ? nextPane++ : null;
+	const indexMc     = visibility.showIndexMc     ? nextPane++ : null;
+
+	return { symbolPrice, indexPrice, symbolMc, indexMc };
+}

@@ -8,6 +8,8 @@ import { option } from './routes/option.js';
 import { marketcycle } from './routes/marketcycle.js';
 import { quotes } from './routes/quotes.js';
 import { news } from './routes/news.js';
+import { series } from './routes/series.js';
+import { basket } from './routes/basket-route.js';
 
 export const app = new Hono();
 
@@ -27,3 +29,5 @@ app.route('/option', option);
 app.route('/marketcycle', marketcycle);
 app.route('/news', news);
 app.route('/quotes', quotes);
+app.route('/series', series);
+app.route('/index', basket);
