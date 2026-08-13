@@ -4,6 +4,7 @@ import {
     type Bar, type McPoint, type MemberInfo, type SkippedEntry,
 } from './useApi';
 import { useOptionChain } from './useOptionChain';
+import { usePositions } from './usePositions';
 import { optionsHistoryStart } from '../lib/optionExpiry';
 import { isIntradayTf } from '../lib/timeframes';
 import type { WatchlistTabState } from './useSettings';
@@ -24,6 +25,9 @@ export function useCompare(
     members: () => string[],
     isActive: () => boolean,
 ) {
+    // A singleton, so every watchlist tab values against the same holdings.
+    const positions = usePositions();
+
     let seriesSeq = 0;
     let indexSeq = 0;
     let seriesAbort: AbortController | null = null;
@@ -39,6 +43,8 @@ export function useCompare(
     const indexMc = ref<McPoint[]>([]);
     const memberInfo = ref<MemberInfo[]>([]);
     const skipped = ref<SkippedEntry[]>([]);
+    /** Portfolio mode: the holding whose listing date truncates the series. */
+    const limitedBy = ref<string | null>(null);
     // Tracked per fetch kind, not as one sticky flag: switching from a truncated
     // symbol to a clean one must drop the caveat rather than latch it forever.
     const truncatedSymbol = ref(false);
@@ -94,9 +100,23 @@ export function useCompare(
         }
     }
 
+    /** Every selected symbol the user actually holds, with its quantity. */
+    const heldInView = computed(() => {
+        const out = new Map<string, number>();
+        for (const sym of new Set(members())) {
+            const q = positions.qty(sym);
+            if (q !== null && q > 0) out.set(sym, q);
+        }
+        return out;
+    });
+
     async function loadIndex() {
         const s = settings();
-        const syms = [...new Set(members())];
+        const portfolio = s.aggregate === 'portfolio';
+        // Held symbols are filtered HERE, not by the route, so an unheld name in a
+        // 33-symbol group costs no upstream request. The count the top bar reports
+        // comes from the same source, so the basis line cannot disagree with it.
+        const syms = portfolio ? [...heldInView.value.keys()] : [...new Set(members())];
         const seq = ++indexSeq;
         indexAbort?.abort();
         if (syms.length === 0) {
@@ -104,6 +124,7 @@ export function useCompare(
             indexMc.value = [];
             memberInfo.value = [];
             skipped.value = [];
+            limitedBy.value = null;
             errorIndex.value = null;
             loadingIndex.value = false;
             return;
@@ -112,13 +133,17 @@ export function useCompare(
         loadingIndex.value = true;
         errorIndex.value = null;
         try {
-            const res = await fetchIndex(syms, s.date, s.tf, indexAbort.signal);
+            const res = await fetchIndex(syms, s.date, s.tf, indexAbort.signal, {
+                mode: s.aggregate,
+                qty: heldInView.value,
+            });
             if (seq !== indexSeq) return;
             indexBars.value = res.bars;
             indexMc.value = res.mc;
             memberInfo.value = res.members;
             skipped.value = res.skipped;
             truncatedIndex.value = res.truncated;
+            limitedBy.value = res.limitedBy;
         } catch (e) {
             if (seq !== indexSeq || isAbort(e)) return;
             // Independent of the symbol pane on purpose: one failing does not blank the other.
@@ -126,6 +151,7 @@ export function useCompare(
             indexBars.value = [];
             indexMc.value = [];
             truncatedIndex.value = false;
+            limitedBy.value = null;
         } finally {
             if (seq === indexSeq) loadingIndex.value = false;
         }
@@ -155,13 +181,35 @@ export function useCompare(
     });
 
     /**
-     * WatchlistPanel offers inline add/remove/delete on every visible group, so
-     * without the isActive gate one keystroke in a shared group would fire a full
-     * index refetch per open watchlist tab. Debounced so a burst of edits collapses.
+     * Everything that changes what the aggregate pane is computed FROM: the
+     * membership, the basis, and — in portfolio mode only — the quantities.
+     *
+     * One watcher rather than three, because two firing on the same change would
+     * issue two requests and let the loser's response win the race. Quantities
+     * are excluded from the key in index mode so editing a share count does not
+     * refetch a basket that does not depend on it.
+     *
+     * WatchlistPanel offers inline add/remove/delete and inline qty editing on
+     * every visible group, so without the isActive gate one keystroke in a shared
+     * group would fire a full refetch per open watchlist tab. Debounced so a
+     * burst of edits collapses into one.
      */
-    watch(() => [...new Set(members())].join(','), () => {
+    const indexKey = () => {
+        const syms = [...new Set(members())].sort();
+        if (settings().aggregate !== 'portfolio') return `index|${syms.join(',')}`;
+        return `portfolio|${syms.map((x) => `${x}:${positions.qty(x) ?? ''}`).join(',')}`;
+    };
+    let lastAggregate = settings().aggregate;
+    watch(indexKey, () => {
         if (!isActive()) { dirtyIndex = true; return; }
+        const aggregate = settings().aggregate;
+        const basisChanged = aggregate !== lastAggregate;
+        lastAggregate = aggregate;
         if (memberTimer) clearTimeout(memberTimer);
+        // Flipping the basis is one deliberate click, not a keystroke burst —
+        // debouncing it would leave the chart showing the other basis for half a
+        // second after the button visibly changed state.
+        if (basisChanged) { void loadIndex(); return; }
         memberTimer = setTimeout(() => { memberTimer = null; void loadIndex(); }, MEMBER_DEBOUNCE_MS);
     });
 
@@ -182,7 +230,7 @@ export function useCompare(
 
     return {
         symbolBars, symbolMc, indexBars, indexMc,
-        members: memberInfo, skipped, truncated,
+        members: memberInfo, skipped, truncated, limitedBy, heldInView,
         loadingSymbol, loadingIndex, errorSymbol, errorIndex, dataVersion,
         loadSymbol, loadIndex, loadAll, chain,
     };

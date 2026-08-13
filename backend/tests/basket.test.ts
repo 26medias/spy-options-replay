@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildIndex } from '../src/lib/basket.js';
+import { buildIndex, buildPortfolio } from '../src/lib/basket.js';
 import type { Bar } from '../src/massive.js';
 
 /** Flat bar at price p; o=h=l=c keeps hand-computation obvious. */
@@ -193,5 +193,84 @@ describe('buildIndex — degenerate inputs', () => {
         const { bars } = buildIndex(new Map([['A', [b(1, 100)]], ['B', [b(1, 50)]]]));
         expect(bars).toHaveLength(1);
         expect(bars[0].c).toBe(100);
+    });
+});
+
+describe('buildPortfolio', () => {
+    const q = (o: Record<string, number>) => new Map(Object.entries(o));
+
+    it('values holdings in dollars, not as an index from 100', () => {
+        // 2 × $100 + 10 × $50 = $700, then 2 × $110 + 10 × $50 = $720.
+        const { bars } = buildPortfolio(new Map([
+            ['A', [b(1, 100), b(2, 110)]],
+            ['B', [b(1, 50), b(2, 50)]],
+        ]), q({ A: 2, B: 10 }));
+        expect(bars.map((x) => x.c)).toEqual([700, 720]);
+    });
+
+    it('carries a stale holding forward instead of dropping it', () => {
+        // B does not print at t=2. It is still owned and still worth its last
+        // close — excluding it (what the index's quorum does) would show the
+        // portfolio shrinking by $500 because a thin name went quiet.
+        const { bars, contributed } = buildPortfolio(new Map([
+            ['A', [b(1, 100), b(2, 110), b(3, 120)]],
+            ['B', [b(1, 50), b(3, 60)]],
+        ]), q({ A: 2, B: 10 }));
+        expect(bars.map((x) => x.c)).toEqual([700, 720, 840]);
+        expect(contributed.get('B')).toBe(2);   // carried bars are not contributions
+    });
+
+    it('starts where EVERY holding can be priced, and says who set the bound', () => {
+        // B lists at t=3. Valuing t=1..2 as A alone would draw a line that leaps
+        // upward the moment B appears, which reads as a gain that never happened.
+        const { bars, startedAt, limitedBy } = buildPortfolio(new Map([
+            ['A', [b(1, 100), b(2, 100), b(3, 100)]],
+            ['B', [b(3, 50)]],
+        ]), q({ A: 2, B: 10 }));
+        expect(startedAt).toBe(3);
+        expect(limitedBy).toBe('B');
+        expect(bars.map((x) => x.t)).toEqual([3]);
+        expect(bars[0].c).toBe(700);
+    });
+
+    it('ignores symbols with no quantity, and reports ones it cannot price', () => {
+        const { bars, unpriceable } = buildPortfolio(new Map([
+            ['A', [b(1, 100)]],
+            ['B', [b(1, 50)]],                                   // held, but no qty
+            ['C', [{ t: 1, o: NaN, h: NaN, l: NaN, c: NaN, v: 0 }]],
+        ]), q({ A: 2, C: 5 }));
+        expect(bars[0].c).toBe(200);        // A only — B is not a holding
+        expect(unpriceable).toEqual(['C']);
+    });
+
+    it('never emits an inverted candle', () => {
+        // Members do not peak together, so the sum of highs can fall below the
+        // sum of closes; unclamped that draws a candle with high < close.
+        const { bars } = buildPortfolio(new Map([
+            ['A', [b(1, 100), { t: 2, o: 100, h: 101, l: 90, c: 100, v: 1 }]],
+            ['B', [b(1, 100), { t: 2, o: 100, h: 130, l: 99, c: 130, v: 1 }]],
+        ]), q({ A: 1, B: 1 }));
+        for (const x of bars) {
+            expect(x.h).toBeGreaterThanOrEqual(Math.max(x.o, x.c));
+            expect(x.l).toBeLessThanOrEqual(Math.min(x.o, x.c));
+        }
+    });
+
+    it('returns nothing rather than a partial total when no holding has a qty', () => {
+        const { bars, startedAt } = buildPortfolio(new Map([['A', [b(1, 100)]]]), q({}));
+        expect(bars).toEqual([]);
+        expect(startedAt).toBeNull();
+    });
+
+    it('scales linearly with quantity', () => {
+        const series = new Map([['A', [b(1, 100), b(2, 110)]]]);
+        const one = buildPortfolio(series, q({ A: 1 })).bars.map((x) => x.c);
+        const ten = buildPortfolio(series, q({ A: 10 })).bars.map((x) => x.c);
+        expect(ten).toEqual(one.map((v) => v * 10));
+    });
+
+    it('supports fractional shares', () => {
+        const { bars } = buildPortfolio(new Map([['A', [b(1, 100)]]]), q({ A: 2.5 }));
+        expect(bars[0].c).toBe(250);
     });
 });

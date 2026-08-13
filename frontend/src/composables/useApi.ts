@@ -108,11 +108,20 @@ export type MemberInfo = { symbol: string; bars: number; contributed: number };
 /** Mirrors the type in `backend/src/routes/basket-route.ts` — hand-synced pair. */
 export type SkippedEntry = {
     symbol: string;
-    reason: 'cap' | 'no-data' | 'error' | 'invalid';
+    reason: 'cap' | 'no-data' | 'error' | 'invalid' | 'no-qty' | 'unpriceable';
     status?: number;
     message?: string;
 };
-export type IndexResponse = SeriesResponse & { members: MemberInfo[]; skipped: SkippedEntry[] };
+/** What the aggregate pane plots: a chain-linked index, or dollars held. */
+export type Aggregate = 'index' | 'portfolio';
+export type IndexResponse = SeriesResponse & {
+    members: MemberInfo[];
+    skipped: SkippedEntry[];
+    mode: Aggregate;
+    /** Portfolio mode: first fully-priceable timestamp, and what bounded it. */
+    startedAt: number | null;
+    limitedBy: string | null;
+};
 
 export function fetchSeries(
     symbol: string, date: string, tf: CompareTf, signal?: AbortSignal,
@@ -123,7 +132,17 @@ export function fetchSeries(
 
 export function fetchIndex(
     symbols: string[], date: string, tf: CompareTf, signal?: AbortSignal,
+    opts?: { mode?: Aggregate; qty?: Map<string, number> },
 ): Promise<IndexResponse> {
-    return get<IndexResponse>(
-        `/index?symbols=${encodeURIComponent(symbols.join(','))}&date=${date}&tf=${tf}`, signal);
+    let url = `/index?symbols=${encodeURIComponent(symbols.join(','))}&date=${date}&tf=${tf}`;
+    if (opts?.mode === 'portfolio') {
+        // `SYMBOL:N` pairs rather than a bare positional list: the route drops
+        // invalid tickers and applies a member cap, either of which would shift
+        // positional quantities onto the wrong holding.
+        const pairs = [...(opts.qty ?? new Map())]
+            .filter(([, n]) => Number.isFinite(n) && n > 0)
+            .map(([s, n]) => `${s}:${n}`);
+        url += `&mode=portfolio&qty=${encodeURIComponent(pairs.join(','))}`;
+    }
+    return get<IndexResponse>(url, signal);
 }

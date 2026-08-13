@@ -83,7 +83,22 @@ Option selection is shared: `composables/useOptionChain.ts` owns entry → expir
 
 `src/lib/marketcycle.ts` is a faithful TypeScript port of a Python pandas indicator (`ress/marketcycle.py`, not in this repo). It must stay numerically equivalent — RSI uses pandas-style `ewm(adjust=True, ignore_na=False)`, not Wilder's smoothing. `tests/fixtures/mc-golden.json` pins it at 1e-9; if you change indicator math, regenerate the fixture or expect failures.
 
-`src/lib/basket.ts` builds the Watchlist tab's equal-weight index. Two rules carry
+`src/lib/basket.ts` builds the Watchlist tab's aggregate pane, in one of two
+bases selected by `?mode=`. `buildPortfolio` is deliberately NOT `buildIndex`
+with weights: an index is chain-linked from base 100 and answers "how did this
+basket move", a portfolio answers "what is it worth" in dollars, and they differ
+exactly where it matters. The portfolio has **no quorum** — a stale holding is
+carried at its last close, because a position you still own must not drop out of
+the total and make the portfolio appear to shrink — and it **starts at the latest
+first bar** across the holdings, since valuing a subset before that draws a line
+that ramps upward purely as members become priceable. The bounding holding is
+returned as `limitedBy`, and only when it actually costs history. Quantities
+arrive as `qty=SYMBOL:N` pairs, never a positional list: the route drops invalid
+tickers and applies a member cap, either of which would slide a quantity onto the
+wrong holding. The frontend filters to held symbols before requesting, so an
+unheld name in a 33-symbol group costs no upstream call.
+
+`buildIndex` builds the equal-weight index. Two rules carry
 its correctness and must not be relaxed: a **quorum grid** (only timestamps where
 ≥ half the members printed; leading below-quorum points trimmed) and **both
 endpoints** (a member contributes only with a bar at `t` *and* the previous grid

@@ -83,6 +83,13 @@ watch(() => props.isActive, (active) => {
     }
 }, { immediate: true });
 
+/** Latest close of the portfolio series — the headline total for the top bar. */
+const portfolioValue = computed(() => {
+    if (settings.value.aggregate !== 'portfolio') return null;
+    const bars = compare.indexBars.value;
+    return bars.length ? bars[bars.length - 1].c : null;
+});
+
 // loadingSymbol is included so the very first load does not flash
 // "select a watchlist group" before the index request has even been issued.
 const indexEmpty = computed(() =>
@@ -98,6 +105,10 @@ const indexEmpty = computed(() =>
             :skipped="compare.skipped.value"
             :index-bar-count="compare.indexBars.value.length"
             :truncated="compare.truncated.value"
+            :held-count="compare.heldInView.value.size"
+            :view-count="memberSymbols.length"
+            :limited-by="compare.limitedBy.value"
+            :portfolio-value="portfolioValue"
             :loading="compare.loadingSymbol.value || compare.loadingIndex.value"
             :error-symbol="compare.errorSymbol.value"
             :error-index="compare.errorIndex.value"
@@ -110,6 +121,7 @@ const indexEmpty = computed(() =>
             @update:show-symbol-mc="(v) => patch({ showSymbolMc: v })"
             @update:show-index-mc="(v) => patch({ showIndexMc: v })"
             @update:show-option="(v) => patch({ showOption: v })"
+            @update:aggregate="(v) => patch({ aggregate: v })"
             @update:watchlist-open="(v) => patch({ watchlistOpen: v })"
         />
 

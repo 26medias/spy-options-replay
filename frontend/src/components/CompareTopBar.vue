@@ -3,7 +3,8 @@ import { computed } from 'vue';
 import { COMPARE_TFS, TF_LABEL, type CompareTf } from '../lib/timeframes';
 import { minAvailableDate, maxAvailableDate } from '../lib/time';
 import type { WatchlistTabState } from '../composables/useSettings';
-import type { MemberInfo, SkippedEntry } from '../composables/useApi';
+import type { Aggregate, MemberInfo, SkippedEntry } from '../composables/useApi';
+import { formatValue } from '../lib/portfolio';
 
 const props = defineProps<{
     settings: WatchlistTabState;
@@ -12,6 +13,14 @@ const props = defineProps<{
     /** Grid length, so coverage is measured against the index, not the best member. */
     indexBarCount: number;
     truncated: boolean;
+    /** Portfolio mode: how many of the selected symbols carry a quantity. */
+    heldCount: number;
+    /** Every symbol in the selected groups, held or not. */
+    viewCount: number;
+    /** Portfolio mode: the holding whose listing date bounds the series. */
+    limitedBy: string | null;
+    /** Latest portfolio close, for the headline total. */
+    portfolioValue: number | null;
     loading:  boolean;
     errorSymbol: string | null;
     errorIndex:  string | null;
@@ -27,6 +36,7 @@ const emit = defineEmits<{
     'update:showSymbolMc':    [v: boolean];
     'update:showIndexMc':     [v: boolean];
     'update:showOption':      [v: boolean];
+    'update:aggregate':       [v: Aggregate];
     'update:watchlistOpen':   [v: boolean];
 }>();
 
@@ -49,11 +59,29 @@ function onDate(el: HTMLInputElement) {
 const selfIncluded = computed(() =>
     props.members.some((m) => m.symbol === props.settings.symbol));
 
+const isPortfolio = computed(() => props.settings.aggregate === 'portfolio');
+/** The aggregate pane's own label, so the toggle names what it hides. */
+const aggLabel = computed(() => (isPortfolio.value ? 'Value' : 'Index'));
+
 /** Members covering under half the index are named, not averaged away — "9 of 11"
  *  over a chart three names actually drive is a false statement. The denominator
  *  is the index's own step count: measuring against the best member would flag
  *  nobody when every member is thin. */
-const basis = computed(() => {
+const portfolioBasis = computed(() => {
+    if (!props.viewCount) return 'no groups selected';
+    if (!props.heldCount) return 'no holdings in these groups — set a qty in the watchlist';
+    const parts = [`portfolio: ${props.heldCount} of ${props.viewCount} held`];
+    if (props.portfolioValue !== null) parts.push(formatValue(props.portfolioValue));
+    // Named because one late listing legitimately truncates the WHOLE history,
+    // and a chart that silently starts in 2024 is indistinguishable from a bug.
+    if (props.limitedBy) parts.push(`history starts at ${props.limitedBy}'s listing`);
+    const unpriceable = props.skipped.filter((x) => x.reason === 'unpriceable' || x.reason === 'no-data');
+    if (unpriceable.length) parts.push(`${unpriceable.length} unpriceable`);
+    if (props.truncated) parts.push('history truncated');
+    return parts.join(' · ');
+});
+
+const indexBasis = computed(() => {
     if (!props.members.length) return 'no index — pick a watchlist group';
     const steps = Math.max(props.indexBarCount - 1, 0);
     const thin = props.members.filter((m) => steps > 0 && m.contributed < steps * 0.5);
@@ -66,9 +94,15 @@ const basis = computed(() => {
     return parts.join(' · ');
 });
 
+const basis = computed(() => (isPortfolio.value ? portfolioBasis.value : indexBasis.value));
+
 /** Hover detail: the spec requires skipped names be stated, not just counted. */
-const skippedDetail = computed(() =>
-    props.skipped.map((s) => `${s.symbol} (${s.reason})`).join(', '));
+const skippedDetail = computed(() => props.skipped
+    // In portfolio mode every unheld symbol is reported as `no-qty`. That is the
+    // normal state of most of a watchlist, not a fault; listing 28 of them would
+    // bury the two entries that do matter.
+    .filter((s) => !(isPortfolio.value && s.reason === 'no-qty'))
+    .map((s) => `${s.symbol} (${s.reason})`).join(', '));
 </script>
 
 <template>
@@ -102,15 +136,24 @@ const skippedDetail = computed(() =>
             >{{ TF_LABEL[tf] }}</button>
         </div>
 
+        <div class="toggles seg" role="group" aria-label="Aggregate basis">
+            <button class="tog" :class="{ on: !isPortfolio }"
+                title="Equal-weight chain-linked index of every selected symbol"
+                @click="$emit('update:aggregate', 'index')">Index</button>
+            <button class="tog" :class="{ on: isPortfolio }"
+                title="Dollar value of the selected symbols you hold"
+                @click="$emit('update:aggregate', 'portfolio')">Portfolio</button>
+        </div>
+
         <div class="toggles">
             <button class="tog" :class="{ on: settings.showSymbolPrice }"
                 @click="$emit('update:showSymbolPrice', !settings.showSymbolPrice)">{{ settings.symbol }}</button>
             <button class="tog" :class="{ on: settings.showIndexPrice }"
-                @click="$emit('update:showIndexPrice', !settings.showIndexPrice)">Index</button>
+                @click="$emit('update:showIndexPrice', !settings.showIndexPrice)">{{ aggLabel }}</button>
             <button class="tog" :class="{ on: settings.showSymbolMc }"
                 @click="$emit('update:showSymbolMc', !settings.showSymbolMc)">MC sym</button>
             <button class="tog" :class="{ on: settings.showIndexMc }"
-                @click="$emit('update:showIndexMc', !settings.showIndexMc)">MC idx</button>
+                @click="$emit('update:showIndexMc', !settings.showIndexMc)">MC {{ isPortfolio ? 'val' : 'idx' }}</button>
             <button class="tog" :class="{ on: settings.showOption }"
                 @click="$emit('update:showOption', !settings.showOption)">Option</button>
         </div>
@@ -121,7 +164,7 @@ const skippedDetail = computed(() =>
         <span class="basis" :title="skippedDetail">{{ basis }}</span>
         <span v-if="loading" class="basis">loading…</span>
         <span v-if="errorSymbol" class="err">{{ errorSymbol }}</span>
-        <span v-if="errorIndex" class="err">index: {{ errorIndex }}</span>
+        <span v-if="errorIndex" class="err">{{ isPortfolio ? 'portfolio' : 'index' }}: {{ errorIndex }}</span>
     </header>
 </template>
 
@@ -139,6 +182,11 @@ const skippedDetail = computed(() =>
 .symbol { width: 84px; font-family: var(--mono); text-transform: uppercase; }
 .symbol:focus, .date:focus { border-color: var(--accent); }
 .toggles { display: flex; gap: 4px; }
+/* Segmented: the two options are one choice, so they read as one control. */
+.seg { gap: 0; }
+.seg .tog:first-child { border-radius: var(--r) 0 0 var(--r); }
+.seg .tog:last-child { border-radius: 0 var(--r) var(--r) 0; border-left-width: 0; }
+.seg .tog.on + .tog { border-left-color: var(--accent); }
 .tog {
     background: var(--bg); border: 1px solid var(--border); border-radius: var(--r);
     color: var(--text-dim); font-size: 12px; padding: 4px 10px; cursor: pointer;

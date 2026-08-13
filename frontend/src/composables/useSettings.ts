@@ -1,6 +1,9 @@
 import { todayISO } from '../lib/time';
 import { type CompareTf } from '../lib/timeframes';
 import { type ExpiryMode } from '../lib/optionExpiry';
+import { type Aggregate } from './useApi';
+
+export type { Aggregate };
 
 /**
  * A saved chart viewport, in UTC seconds. Optional everywhere: `undefined` means
@@ -73,6 +76,14 @@ export interface WatchlistTabState {
     showIndexMc:     boolean;
     /** Show the option candlestick pane. */
     showOption:      boolean;
+    /**
+     * What the aggregate pane plots. `index` is the equal-weight chain-linked
+     * basket of every selected symbol; `portfolio` is the dollar value of the
+     * ones you actually hold. Defaulted rather than optional on purpose — an
+     * optional key must be hand-added to useTabs' WATCHLIST_KEYS or it is
+     * stripped on every load, which has bitten twice.
+     */
+    aggregate: Aggregate;
     /** Contract type for the tab's option selection. */
     ctype:  ContractType;
     /** Optional so a tab persisted before this field existed still merges. */
@@ -109,6 +120,7 @@ export const WATCHLIST_DEFAULTS: WatchlistTabState = {
     // and picking a strike plots it without hunting for a toggle -- matching
     // the replay tab, which has no toggle at all.
     showOption:      true,
+    aggregate: 'index',
     ctype:  'call',
     watchlistOpen: true,
     watchlistSelectedIds: null,

@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { massive, isTruncated, type Bar } from '../massive.js';
 import { marketCycle } from '../lib/marketcycle.js';
-import { buildIndex } from '../lib/basket.js';
+import { buildIndex, buildPortfolio } from '../lib/basket.js';
 import { windowFor, aggPath, isCompareTf, AGG_LIMIT, type CompareTf } from '../lib/timeframes.js';
 import { filterSession } from '../lib/session.js';
 import { SYMBOL_RE } from '../lib/optionRefs.js';
@@ -17,10 +17,32 @@ const CONCURRENCY = 6;
 export type MemberInfo = { symbol: string; bars: number; contributed: number };
 export type SkippedEntry = {
     symbol: string;
-    reason: 'cap' | 'no-data' | 'error' | 'invalid';
+    reason: 'cap' | 'no-data' | 'error' | 'invalid' | 'no-qty' | 'unpriceable';
     status?: number;
     message?: string;
 };
+
+/**
+ * `qty` is `SYMBOL:N,SYMBOL:N`, not a bare list positionally matched to
+ * `symbols`. Positional matching breaks the moment the route drops an invalid
+ * ticker or applies the member cap: every quantity after the gap would shift by
+ * one and be silently attributed to the wrong holding.
+ */
+function parseQty(raw: string): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const part of raw.split(',')) {
+        if (!part) continue;
+        const at = part.lastIndexOf(':');
+        if (at < 0) continue;
+        const symbol = part.slice(0, at).trim().toUpperCase();
+        const n = Number(part.slice(at + 1));
+        // Non-positive is not an error, it is "not a holding" — the same state
+        // the frontend stores by deleting the row.
+        if (!SYMBOL_RE.test(symbol) || !Number.isFinite(n) || n <= 0) continue;
+        out.set(symbol, n);
+    }
+    return out;
+}
 
 type Fetched =
     | { symbol: string; ok: true; bars: Bar[]; truncated: boolean }
@@ -72,8 +94,28 @@ basket.get('/', async (c) => {
         .map((symbol) => ({ symbol, reason: 'invalid' as const }));
     if (all.length === 0) return c.json({ message: 'symbols required' }, 400);
 
-    const members = all.slice(0, MEMBER_CAP);
-    for (const symbol of all.slice(MEMBER_CAP)) skipped.push({ symbol, reason: 'cap' });
+    const mode = c.req.query('mode') === 'portfolio' ? 'portfolio' : 'index';
+    const qty = parseQty(c.req.query('qty') ?? '');
+
+    // Filtered BEFORE the cap, so the cap bounds the holdings actually valued
+    // rather than being spent on symbols that contribute nothing to the total.
+    let eligible = all;
+    if (mode === 'portfolio') {
+        eligible = all.filter((s) => qty.has(s));
+        for (const symbol of all) if (!qty.has(symbol)) skipped.push({ symbol, reason: 'no-qty' });
+    }
+
+    const members = eligible.slice(0, MEMBER_CAP);
+    for (const symbol of eligible.slice(MEMBER_CAP)) skipped.push({ symbol, reason: 'cap' });
+
+    // Nothing held in the selection is a legitimate empty result, not an error:
+    // the tab renders "no holdings in these groups" from it.
+    if (members.length === 0) {
+        return c.json({
+            mode, bars: [], mc: [], members: [], skipped, truncated: false,
+            startedAt: null, limitedBy: null,
+        });
+    }
 
     const { from, to } = windowFor(tf as CompareTf, date);
     const signal = c.req.raw.signal;
@@ -132,7 +174,27 @@ basket.get('/', async (c) => {
         truncated = truncated || r.truncated;
     }
 
-    const { bars, contributed, carried } = buildIndex(series);
+    let bars: Bar[];
+    let contributed: Map<string, number>;
+    let carried: Set<number>;
+    let startedAt: number | null = null;
+    let limitedBy: string | null = null;
+
+    if (mode === 'portfolio') {
+        const r = buildPortfolio(series, qty);
+        bars = r.bars;
+        contributed = r.contributed;
+        // Every portfolio grid point has at least one member printing, by
+        // construction — the grid IS the union of member timestamps. So there is
+        // no carry-forward bar in the index's sense (a step nobody moved on), and
+        // MarketCycle applies to the whole series.
+        carried = new Set<number>();
+        startedAt = r.startedAt;
+        limitedBy = r.limitedBy;
+        for (const symbol of r.unpriceable) skipped.push({ symbol, reason: 'unpriceable' });
+    } else {
+        ({ bars, contributed, carried } = buildIndex(series));
+    }
 
     // Carry-forward bars must NOT emit a MarketCycle value: marketCycle() on a flat
     // run returns exactly 50.0, which reads as a confident neutral cycle where
@@ -151,5 +213,5 @@ basket.get('/', async (c) => {
         contributed: contributed.get(symbol) ?? 0,
     }));
 
-    return c.json({ bars, mc, members: memberInfo, skipped, truncated });
+    return c.json({ mode, bars, mc, members: memberInfo, skipped, truncated, startedAt, limitedBy });
 });

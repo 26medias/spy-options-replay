@@ -140,3 +140,95 @@ describe('GET /index', () => {
         expect((await app.request('/index?symbols=&date=2026-03-01&tf=1d')).status).toBe(400);
     });
 });
+
+describe('GET /index?mode=portfolio', () => {
+    it('returns dollar values and only fetches the held symbols', async () => {
+        process.env.MASSIVE_API_KEY = 'k';
+        const fetched: string[] = [];
+        mockPerSymbol((sym) => {
+            fetched.push(sym);
+            return new Response(JSON.stringify({
+                results: barsFor(40, sym === 'AAA' ? 100 : 50), queryCount: 40,
+            }), { status: 200 });
+        });
+        const body = await (await app.request(
+            '/index?symbols=AAA,BBB,CCC&date=2026-03-01&tf=1d&mode=portfolio&qty=AAA:2,BBB:10',
+        )).json();
+
+        expect(body.mode).toBe('portfolio');
+        // 2 × 100 + 10 × 50 = 700. Never 100 — a portfolio is not an index.
+        expect(body.bars[0].c).toBeCloseTo(700, 6);
+        // CCC has no quantity, so it is neither a member nor an upstream request:
+        // fetching it would spend a call per unheld name in a 100-symbol group.
+        expect(fetched).not.toContain('CCC');
+        expect(body.skipped).toContainEqual({ symbol: 'CCC', reason: 'no-qty' });
+    });
+
+    it('ignores the qty parameter in index mode', async () => {
+        process.env.MASSIVE_API_KEY = 'k';
+        mockPerSymbol(() => new Response(JSON.stringify({ results: barsFor(40, 100) }), { status: 200 }));
+        const body = await (await app.request(
+            '/index?symbols=AAA,BBB&date=2026-03-01&tf=1d&qty=AAA:2')).json();
+        expect(body.mode).toBe('index');
+        expect(body.bars[0].c).toBe(100);
+        expect(body.members).toHaveLength(2);
+    });
+
+    it('matches quantities by NAME, so a dropped symbol cannot shift them', async () => {
+        process.env.MASSIVE_API_KEY = 'k';
+        mockPerSymbol((sym) => new Response(JSON.stringify({
+            results: barsFor(40, sym === 'AAA' ? 100 : 50),
+        }), { status: 200 }));
+        // "B1D" is rejected by SYMBOL_RE (digits). Positional quantities would
+        // slide BBB's 10 onto AAA and value the portfolio at 1000 + 100.
+        const body = await (await app.request(
+            '/index?symbols=B1D,AAA,BBB&date=2026-03-01&tf=1d&mode=portfolio&qty=AAA:2,BBB:10',
+        )).json();
+        expect(body.bars[0].c).toBeCloseTo(700, 6);
+    });
+
+    it('answers empty rather than erroring when nothing in the selection is held', async () => {
+        process.env.MASSIVE_API_KEY = 'k';
+        const spy = mockPerSymbol(() => new Response(JSON.stringify({ results: [] }), { status: 200 }));
+        const res = await app.request('/index?symbols=AAA,BBB&date=2026-03-01&tf=1d&mode=portfolio');
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.bars).toEqual([]);
+        expect(body.members).toEqual([]);
+        expect(spy).not.toHaveBeenCalled();   // no upstream calls for a held-nothing view
+        expect(body.skipped.map((s: { reason: string }) => s.reason)).toEqual(['no-qty', 'no-qty']);
+    });
+
+    it('reports the holding that bounds the history, and only when it does', async () => {
+        process.env.MASSIVE_API_KEY = 'k';
+        // BBB lists 35 bars late: it is priceable only over the last 5 of AAA's 40.
+        mockPerSymbol((sym) => new Response(JSON.stringify({
+            results: sym === 'AAA' ? barsFor(40, 100) : barsFor(40, 100).slice(0, 5),
+        }), { status: 200 }));
+        const body = await (await app.request(
+            '/index?symbols=AAA,BBB&date=2026-03-01&tf=1d&mode=portfolio&qty=AAA:1,BBB:1')).json();
+        expect(body.limitedBy).toBe('BBB');
+        expect(body.startedAt).toBe(body.bars[0].t);
+        expect(body.bars).toHaveLength(5);
+    });
+
+    it('blames nobody for the start when every holding begins together', async () => {
+        // Otherwise whichever member is scanned first is named as the bound, and
+        // the caller goes hunting for a truncation that never happened.
+        process.env.MASSIVE_API_KEY = 'k';
+        mockPerSymbol(() => new Response(JSON.stringify({ results: barsFor(40, 100) }), { status: 200 }));
+        const body = await (await app.request(
+            '/index?symbols=AAA,BBB&date=2026-03-01&tf=1d&mode=portfolio&qty=AAA:1,BBB:1')).json();
+        expect(body.limitedBy).toBeNull();
+        expect(body.bars).toHaveLength(40);
+    });
+
+    it('still computes MarketCycle on the portfolio series', async () => {
+        process.env.MASSIVE_API_KEY = 'k';
+        mockPerSymbol(() => new Response(JSON.stringify({ results: barsFor(120, 100) }), { status: 200 }));
+        const body = await (await app.request(
+            '/index?symbols=AAA,BBB&date=2026-03-01&tf=1d&mode=portfolio&qty=AAA:2,BBB:3')).json();
+        expect(body.mc.length).toBeGreaterThan(0);
+        for (const p of body.mc) expect(Number.isFinite(p.v)).toBe(true);
+    });
+});

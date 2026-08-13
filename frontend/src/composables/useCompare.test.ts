@@ -23,7 +23,7 @@ const optionSeries = vi.mocked(fetchOptionSeries);
 const BASE: WatchlistTabState = {
     symbol: 'SPY', date: '2026-08-10', tf: '1d',
     showSymbolPrice: true, showIndexPrice: true, showSymbolMc: true, showIndexMc: true,
-    showOption: false, ctype: 'call',
+    showOption: false, ctype: 'call', aggregate: 'index',
     watchlistOpen: true, watchlistSelectedIds: [],
 };
 
@@ -36,7 +36,10 @@ beforeEach(() => {
     strikes.mockReset();
     optionSeries.mockReset();
     series.mockResolvedValue({ bars: [bar(1)], mc: [], truncated: false });
-    index.mockResolvedValue({ bars: [bar(1)], mc: [], members: [], skipped: [], truncated: false });
+    index.mockResolvedValue({
+        bars: [bar(1)], mc: [], members: [], skipped: [], truncated: false,
+        mode: 'index', startedAt: null, limitedBy: null,
+    });
     expirations.mockResolvedValue({
         expirations: ['2026-08-14', '2026-08-21', '2026-09-18'], truncated: false,
     });
@@ -188,5 +191,102 @@ describe('useCompare', () => {
             await nextTick();
             expect(c.chain.entry.value).toBeNull();
         });
+    });
+});
+
+describe('useCompare — portfolio basis', () => {
+    // The real store, not a mock: outside Tauri it is localStorage-backed, so the
+    // symbol→qty join under test is the same one the app performs.
+    async function positions() {
+        const { usePositions } = await import('./usePositions');
+        return usePositions();
+    }
+    async function setQtys(entries: Record<string, number>) {
+        const p = await positions();
+        for (const sym of p.qtys.value.keys()) p.setQty(sym, 0);
+        for (const [sym, n] of Object.entries(entries)) p.setQty(sym, n);
+        await nextTick();
+    }
+    const PORT: WatchlistTabState = { ...BASE, aggregate: 'portfolio' };
+
+    beforeEach(async () => { await setQtys({}); });
+
+    it('sends only the held symbols, with their quantities', async () => {
+        await setQtys({ AAA: 10, CCC: 5 });
+        const { c } = await mk(PORT, ['AAA', 'BBB', 'CCC']);
+        await c.loadIndex();
+        const [syms, , , , opts] = index.mock.calls[0];
+        // BBB is unheld: fetching it would spend an upstream call per unheld name.
+        expect(syms).toEqual(['AAA', 'CCC']);
+        expect(opts?.mode).toBe('portfolio');
+        expect([...(opts?.qty ?? [])]).toEqual([['AAA', 10], ['CCC', 5]]);
+        expect(c.heldInView.value.size).toBe(2);
+    });
+
+    it('requests nothing when none of the selected symbols is held', async () => {
+        const { c } = await mk(PORT, ['AAA', 'BBB']);
+        await c.loadIndex();
+        expect(index).not.toHaveBeenCalled();
+        expect(c.indexBars.value).toEqual([]);
+        expect(c.heldInView.value.size).toBe(0);
+    });
+
+    it('sends no mode or quantities in index mode', async () => {
+        await setQtys({ AAA: 10 });
+        const { c } = await mk(BASE, ['AAA', 'BBB']);
+        await c.loadIndex();
+        const [syms, , , , opts] = index.mock.calls[0];
+        expect(syms).toEqual(['AAA', 'BBB']);   // every member, held or not
+        expect(opts?.mode).toBe('index');
+    });
+
+    it('reloads when a quantity changes in portfolio mode', async () => {
+        await setQtys({ AAA: 10 });
+        const { c } = await mk(PORT, ['AAA']);
+        await c.loadIndex();
+        index.mockClear();
+        const p = await positions();
+        p.setQty('AAA', 25);
+        await new Promise((r) => setTimeout(r, 600));   // past the debounce
+        expect(index).toHaveBeenCalledTimes(1);
+        expect([...(index.mock.calls[0][4]?.qty ?? [])]).toEqual([['AAA', 25]]);
+    });
+
+    it('does NOT reload on a quantity change in index mode', async () => {
+        // The index does not depend on quantities, so a keystroke in the panel
+        // must not refetch 33 symbols in every open watchlist tab.
+        await setQtys({ AAA: 10 });
+        const { c } = await mk(BASE, ['AAA']);
+        await c.loadIndex();
+        index.mockClear();
+        const p = await positions();
+        p.setQty('AAA', 25);
+        await new Promise((r) => setTimeout(r, 600));
+        expect(index).not.toHaveBeenCalled();
+    });
+
+    it('switches basis immediately, without waiting out the member debounce', async () => {
+        await setQtys({ AAA: 10 });
+        const { c, s } = await mk(BASE, ['AAA']);
+        await c.loadIndex();
+        index.mockClear();
+        s.value = { ...BASE, aggregate: 'portfolio' };
+        await nextTick();
+        await nextTick();
+        // Flipping the basis is one deliberate click; a 500ms lag would leave the
+        // old series on screen after the button visibly changed state.
+        expect(index).toHaveBeenCalledTimes(1);
+        expect(index.mock.calls[0][4]?.mode).toBe('portfolio');
+    });
+
+    it('surfaces the holding that bounds the history', async () => {
+        await setQtys({ AAA: 10 });
+        index.mockResolvedValue({
+            bars: [bar(1)], mc: [], members: [], skipped: [], truncated: false,
+            mode: 'portfolio', startedAt: 1, limitedBy: 'AAA',
+        });
+        const { c } = await mk(PORT, ['AAA']);
+        await c.loadIndex();
+        expect(c.limitedBy.value).toBe('AAA');
     });
 });
