@@ -378,17 +378,48 @@ watch(() => [props.entry, props.strike, props.entryOptPrice], () => { if (chart)
 watch(() => props.tf, () => rebuild());
 watch(() => props.entry, updateEntryLine);
 
-// `v-show` leaves a hidden tab at 0x0, so autoSize's observer records nothing and
-// the chart comes back collapsed after a window resize. Explicit sizes are ignored
-// while autoSize is on, so it has to be cycled off (with real dimensions) and back.
+/**
+ * Force the chart to adopt its container's real size.
+ *
+ * `autoSize` cannot be trusted here: its own ResizeObserver does not fire when
+ * the container is resized by a sibling appearing (the watchlist panel and the
+ * option sidebar both do this), and under `v-show` a hidden tab measures 0x0 so
+ * it records nothing at all. Explicit sizes are ignored while autoSize is on —
+ * the library logs "You should turn autoSize off explicitly before specifying
+ * sizes" — so it has to be cycled off with real dimensions and back on.
+ *
+ * Left unfixed, the chart keeps the width it had when it was last measured. Wider
+ * than its container, the right-hand price scale is pushed outside and clipped by
+ * the overflow, so the axis labels lose all but their first few characters.
+ */
+let chartWidth = 0;
+let chartHeight = 0;
+function remeasure() {
+    const el = container.value;
+    if (!chart || !el || el.offsetWidth === 0) return;
+    if (chartWidth === el.offsetWidth && chartHeight === el.offsetHeight) return;
+    chartWidth = el.offsetWidth;
+    chartHeight = el.offsetHeight;
+    chart.applyOptions({ autoSize: false, width: chartWidth, height: chartHeight });
+    chart.applyOptions({ autoSize: true });
+}
+
 watch(() => props.isActive, async (active) => {
     if (!active) return;
     await nextTick();
-    const el = container.value;
-    if (!chart || !el || el.offsetWidth === 0) return;
-    chart.applyOptions({ autoSize: false, width: el.offsetWidth, height: el.offsetHeight });
-    chart.applyOptions({ autoSize: true });
+    remeasure();
 });
+
+// The container resizes whenever a sibling panel is toggled, with no isActive
+// change to hang the re-measure off. Observing it directly is the only signal
+// that covers those, and it subsumes window resizes too.
+let sizeObs: ResizeObserver | null = null;
+onMounted(() => {
+    if (!container.value) return;
+    sizeObs = new ResizeObserver(() => remeasure());
+    sizeObs.observe(container.value);
+});
+onBeforeUnmount(() => { sizeObs?.disconnect(); sizeObs = null; });
 </script>
 
 <template>
