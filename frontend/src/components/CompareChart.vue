@@ -442,7 +442,15 @@ onBeforeUnmount(() => { sizeObs?.disconnect(); sizeObs = null; });
     background: var(--surface); border: 1px solid var(--border);
     border-radius: var(--r); overflow: hidden;
 }
-.chart { flex: 1; min-height: 0; }
+/* min-width: 0 is load-bearing. `.wrapper` is a ROW flex container, so `.chart`'s
+   default `min-width: auto` resolves to its min-content width — the chart canvas
+   at whatever size it was last drawn. The div then refuses to shrink when the
+   window or a sibling panel narrows, overflows the wrapper, and `overflow: hidden`
+   clips the right-hand side: precisely where the price scale is, so the axis
+   labels lose all but their first character or two.
+   It also stalls the ResizeObserver below, which measures this element and would
+   never see a change. */
+.chart { flex: 1; min-height: 0; min-width: 0; }
 
 .vline {
     position: absolute;

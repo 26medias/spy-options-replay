@@ -590,7 +590,10 @@ onMounted(() => {
     makeChart();
     populateChart();
     if (container.value) {
-        resizeObs = new ResizeObserver(() => updateOverlayLines());
+        // Also re-measures: `autoSize`'s own observer does not fire when a
+        // SIBLING resizes the container (the watchlist panel does exactly that),
+        // which would leave the chart at a stale width.
+        resizeObs = new ResizeObserver(() => { remeasure(); updateOverlayLines(); });
         resizeObs.observe(container.value);
     }
 });
@@ -641,14 +644,23 @@ watch(() => props.timeframe, () => {
 // "You should turn autoSize off explicitly before specifying sizes"
 // (lightweight-charts.development.mjs:10835). Turning it off with the real
 // dimensions and back on re-attaches the observer against a laid-out element.
+function remeasure() {
+    const el = container.value;
+    if (!chart || !el || el.offsetWidth === 0) return;
+    if (lastW === el.offsetWidth && lastH === el.offsetHeight) return;
+    lastW = el.offsetWidth;
+    lastH = el.offsetHeight;
+    chart.applyOptions({ autoSize: false, width: lastW, height: lastH });
+    chart.applyOptions({ autoSize: true });
+    updateOverlayLines();
+}
+let lastW = 0;
+let lastH = 0;
+
 watch(() => props.isActive, async (active) => {
     if (!active) return;
     await nextTick();   // let display:none lift so offsetWidth is real
-    const el = container.value;
-    if (!chart || !el || el.offsetWidth === 0) return;
-    chart.applyOptions({ autoSize: false, width: el.offsetWidth, height: el.offsetHeight });
-    chart.applyOptions({ autoSize: true });
-    updateOverlayLines();
+    remeasure();
 });
 </script>
 
@@ -697,6 +709,14 @@ watch(() => props.isActive, async (active) => {
 .chart {
     flex: 1;
     min-height: 0;
+    /* min-width: 0 is load-bearing. `.wrapper` is a ROW flex container, so this
+       div's default `min-width: auto` resolves to its min-content width — the
+       chart canvas at whatever size it was last drawn — and it then refuses to
+       shrink when the window or a sibling panel narrows. It overflows the
+       wrapper, whose `overflow: hidden` clips the right-hand side: exactly where
+       the price scale lives, so the axis labels lose all but their first
+       character or two. */
+    min-width: 0;
 }
 
 @media (max-width: 1023px) {

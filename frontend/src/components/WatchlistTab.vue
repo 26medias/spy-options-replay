@@ -206,6 +206,12 @@ const indexEmpty = computed(() =>
                     :entry-date="entryDate"
                     :closable="false"
                 />
+                <!-- The aside holds a fixed 340px whether or not a contract is
+                     pinned, so without this the tab shows a wide empty column and
+                     no hint of what fills it. Mirrors the replay tab. -->
+                <div v-if="!compare.chain.entry.value && !compare.chain.chainError.value" class="placeholder">
+                    click a candle to set entry
+                </div>
             </aside>
 
             <WatchlistPanel
@@ -233,6 +239,12 @@ const indexEmpty = computed(() =>
 .sidebar {
     width: 340px; flex-shrink: 0; display: flex; flex-direction: column; gap: 10px;
     min-height: 0; overflow-y: auto;
+}
+.placeholder {
+    flex: 1; background: var(--surface);
+    border: 1px dashed var(--border); border-radius: var(--r);
+    display: grid; place-items: center; color: var(--text-dimmer);
+    padding: 28px 14px; text-align: center; font-size: 12px;
 }
 .note {
     background: var(--surface); border: 1px dashed var(--border); border-radius: var(--r);
