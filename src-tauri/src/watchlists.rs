@@ -23,16 +23,29 @@ pub fn clean_name(v: &str) -> Option<String> {
     }
 }
 
-/// Mirrors the deleted Hono route: uppercase, `^[A-Z.]{1,6}$`, dedupe, cap at 100.
+/// Mirrors the deleted Hono route: uppercase, `^[A-Z.]{1,6}$`. Shared with
+/// `positions`, which must accept exactly the symbols a watchlist can hold — a
+/// looser rule there would let a holding key that no row can ever join against.
+pub fn clean_symbol(raw: &str) -> Option<String> {
+    let s = raw.trim().to_uppercase();
+    let ok = !s.is_empty()
+        && s.len() <= 6
+        && s.chars().all(|c| c.is_ascii_uppercase() || c == '.');
+    if ok {
+        Some(s)
+    } else {
+        None
+    }
+}
+
+/// Cleans, dedupes and caps a symbol list at 100.
 pub fn clean_symbols(v: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for raw in v {
-        let s = raw.trim().to_uppercase();
-        let ok = !s.is_empty()
-            && s.len() <= 6
-            && s.chars().all(|c| c.is_ascii_uppercase() || c == '.');
-        if ok && !out.contains(&s) {
-            out.push(s);
+        if let Some(s) = clean_symbol(raw) {
+            if !out.contains(&s) {
+                out.push(s);
+            }
         }
         if out.len() == MAX_SYMBOLS {
             break;

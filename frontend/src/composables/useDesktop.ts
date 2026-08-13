@@ -5,6 +5,8 @@ import { listen } from '@tauri-apps/api/event';
 export type TabKind = 'replay' | 'watchlist';
 export type TabRow = { id: string; kind: TabKind; position: number; state: string };
 export type Watchlist = { id: string; name: string; symbols: string[] };
+/** A portfolio holding. Keyed by symbol and shared by every watchlist showing it. */
+export type Position = { symbol: string; qty: number };
 
 /**
  * Tauri injects __TAURI_INTERNALS__ into the webview. Outside it (plain
@@ -84,6 +86,9 @@ export interface DesktopStore {
     watchlistsCreate(name: string): Promise<Watchlist>;
     watchlistsUpdate(id: string, name?: string, symbols?: string[]): Promise<Watchlist>;
     watchlistsDelete(id: string): Promise<void>;
+    positionsList(): Promise<Position[]>;
+    /** `qty === 0` clears the holding. Rejects a negative or non-finite qty. */
+    positionsSet(symbol: string, qty: number): Promise<void>;
 }
 
 // ---- localStorage fallback store -----------------------------------------
@@ -92,6 +97,7 @@ const LS_STATE = 'findata.app-state';
 // Deliberately NOT 'findata.watchlists' — that key belonged to the retired
 // local-mode store, and reusing it would surface a stale blob in the dev loop.
 const LS_WL = 'findata.browser-watchlists';
+const LS_POS = 'findata.browser-positions';
 
 function lsGet<T>(key: string, fallback: T): T {
     try { return JSON.parse(localStorage.getItem(key) ?? '') as T; }
@@ -135,6 +141,18 @@ const browserStore: DesktopStore = {
     },
     watchlistsDelete: async (id: string): Promise<void> =>
         lsSet(LS_WL, lsGet<Watchlist[]>(LS_WL, []).filter((w) => w.id !== id)),
+    positionsList: async (): Promise<Position[]> => lsGet<Position[]>(LS_POS, []),
+    positionsSet: async (symbol: string, qty: number): Promise<void> => {
+        // Mirrors positions::set in Rust, rejection included — the browser store is
+        // the dev loop's only backend, so a rule enforced on one side only would
+        // make `./local.sh --browser` disagree with the app it stands in for.
+        const sym = symbol.trim().toUpperCase();
+        if (!/^[A-Z.]{1,6}$/.test(sym)) throw new Error('invalid symbol');
+        if (!Number.isFinite(qty) || qty < 0 || qty > 1e12) throw new Error('invalid qty');
+        const rows = lsGet<Position[]>(LS_POS, []).filter((p) => p.symbol !== sym);
+        lsSet(LS_POS, qty === 0 ? rows : [...rows, { symbol: sym, qty }].sort(
+            (a, b) => a.symbol.localeCompare(b.symbol)));
+    },
 };
 
 const tauriStore: DesktopStore = {
@@ -151,6 +169,8 @@ const tauriStore: DesktopStore = {
     watchlistsUpdate: (id: string, name?: string, symbols?: string[]) =>
         invoke<Watchlist>('watchlists_update', { id, name: name ?? null, symbols: symbols ?? null }),
     watchlistsDelete: (id: string) => invoke<void>('watchlists_delete', { id }),
+    positionsList: () => invoke<Position[]>('positions_list'),
+    positionsSet: (symbol: string, qty: number) => invoke<void>('positions_set', { symbol, qty }),
 };
 
 export const desktop: DesktopStore = isDesktop ? tauriStore : browserStore;

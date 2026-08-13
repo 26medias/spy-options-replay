@@ -22,8 +22,10 @@ export const useWatchlists = createGlobalState(() => {
     type Ui = {
         autoRefresh: boolean;
         collapsed: Record<string, boolean>;
+        /** Whether the qty/value columns are shown. Global: a holding is not per-tab. */
+        showPortfolio: boolean;
     };
-    const UI_DEFAULTS: Ui = { autoRefresh: true, collapsed: {} };
+    const UI_DEFAULTS: Ui = { autoRefresh: true, collapsed: {}, showPortfolio: false };
     const ui = ref<Ui>({ ...UI_DEFAULTS });
 
     void desktop.appStateGet('watchlist_ui').then((raw) => {
@@ -57,6 +59,7 @@ export const useWatchlists = createGlobalState(() => {
         ui.value = { ...ui.value, collapsed: { ...ui.value.collapsed, [id]: !ui.value.collapsed[id] } };
     }
     function setAutoRefresh(v: boolean) { ui.value = { ...ui.value, autoRefresh: v }; }
+    function setShowPortfolio(v: boolean) { ui.value = { ...ui.value, showPortfolio: v }; }
 
     // ---- mutations (optimistic + per-list serialized writes) ------------------
     const writeChains = new Map<string, Promise<unknown>>();
@@ -149,6 +152,8 @@ export const useWatchlists = createGlobalState(() => {
 
     const shouldPoll = computed(() =>
         consumers.value.size > 0 && ui.value.autoRefresh && visible.value === 'visible');
+    /** Epoch ms of the last poll that actually returned quotes; null until then. */
+    const lastRefreshAt = ref<number | null>(null);
     let timer: ReturnType<typeof setTimeout> | null = null;
     function clearTimer() { if (timer) { clearTimeout(timer); timer = null; } }
 
@@ -163,6 +168,10 @@ export const useWatchlists = createGlobalState(() => {
             for (const q of res.quotes) m.set(q.symbol, q);
             quotes.value = m;
             market.value = { market: res.market, earlyHours: res.earlyHours, afterHours: res.afterHours, serverTime: res.serverTime };
+            // Stamped on SUCCESS only. "Last refreshed" has to mean "how old are
+            // the numbers on screen" — bumping it on a failed poll would show a
+            // reassuring "2s ago" over quotes that have been frozen for an hour.
+            lastRefreshAt.value = Date.now();
         } catch (e) {
             if (seq !== quotesSeq) return;
             console.error('quotes refresh failed', e); // keep last-good, retry next tick
@@ -186,9 +195,9 @@ export const useWatchlists = createGlobalState(() => {
     void load();
 
     return {
-        watchlists, quotes, market, ui,
+        watchlists, quotes, market, ui, lastRefreshAt,
         symbolUnion, listsFor,
         createList, renameList, removeList, addSymbol, removeSymbol,
-        toggleCollapsed, setAutoRefresh, registerConsumer,
+        toggleCollapsed, setAutoRefresh, setShowPortfolio, registerConsumer,
     };
 });

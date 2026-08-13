@@ -110,6 +110,11 @@ export function timeAgo(iso: string, now: number = Date.now()): string {
     return `${Math.floor(day / 365)}y ago`;
 }
 
+/** Same compact "x ago", from an epoch-ms instant rather than an ISO string. */
+export function timeAgoMs(ms: number, now: number = Date.now()): string {
+    return timeAgo(new Date(ms).toISOString(), now);
+}
+
 /** YYYY-MM-DD one calendar year before `dateStr` (defaults to today). */
 export function oneYearAgo(dateStr: string = todayISO()): string {
     const [y, m, d] = dateStr.split('-').map(Number);

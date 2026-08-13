@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod db;
+mod positions;
 mod sidecar;
 mod tabs;
 mod watchlists;
@@ -87,6 +88,8 @@ fn main() {
             watchlists::watchlists_create,
             watchlists::watchlists_update,
             watchlists::watchlists_delete,
+            positions::positions_list,
+            positions::positions_set,
             sidecar::sidecar_status,
             confirm_close,
         ])
