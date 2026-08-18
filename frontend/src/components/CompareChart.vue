@@ -5,7 +5,7 @@ import {
     type IChartApi, type ISeriesApi, type CandlestickData, type AreaData, type LineData,
     type UTCTimestamp, type LogicalRange,
 } from 'lightweight-charts';
-import type { Bar, McPoint } from '../composables/useApi';
+import type { Aggregate, Bar, McPoint } from '../composables/useApi';
 import type { EntryPoint } from '../composables/useOptionChain';
 import type { CompareTf } from '../lib/timeframes';
 import type { ChartRange } from '../composables/useSettings';
@@ -28,6 +28,8 @@ const props = defineProps<{
     showSymbolMc:    boolean;
     showIndexMc:     boolean;
     showOption:      boolean;
+    /** Which basis the aggregate pane plots — it decides that pane's palette. */
+    aggregate:  Aggregate;
     dataVersion: number;
     /** Restored viewport; null means fit to content on first data. */
     savedRange:  ChartRange | null;
@@ -81,6 +83,23 @@ const MC_OPTIONS = {
     priceLineVisible: false,
 };
 
+/**
+ * The aggregate pane's palette, which follows the basis rather than the pane.
+ *
+ * An INDEX is chain-linked from base 100 — a unitless comparison aid, drawn in a
+ * muted blue/violet so it reads as context beside the symbol rather than as a
+ * second instrument. A PORTFOLIO is dollars you actually hold, and up or down is
+ * the whole point of looking at it, so it takes the ordinary green/red every
+ * other price pane in the app uses. Reusing the index's palette there overloads
+ * hue with "which pane is this" when it already means "did this gain or lose".
+ */
+function aggregateColors() {
+    const [up, down] = props.aggregate === 'portfolio'
+        ? ['#22c55e', '#ef4444']
+        : ['#60a5fa', '#a78bfa'];
+    return { upColor: up, downColor: down, wickUpColor: up, wickDownColor: down };
+}
+
 function mountSeries() {
     if (!chart) return;
     const l = layout();
@@ -91,10 +110,8 @@ function mountSeries() {
         }, l.symbolPrice);
     }
     if (l.indexPrice !== null) {
-        // Muted palette so the index reads as context, not as a second instrument.
         indexSeries = chart.addSeries(CandlestickSeries, {
-            upColor: '#60a5fa', downColor: '#a78bfa', borderVisible: false,
-            wickUpColor: '#60a5fa', wickDownColor: '#a78bfa',
+            ...aggregateColors(), borderVisible: false,
         }, l.indexPrice);
     }
     if (l.symbolMc !== null) symbolMcSeries = chart.addSeries(LineSeries, MC_OPTIONS, l.symbolMc);
@@ -377,6 +394,11 @@ watch(() => [props.showSymbolPrice, props.showIndexPrice, props.showSymbolMc,
 watch(() => [props.entry, props.strike, props.entryOptPrice], () => { if (chart) rebuild(); });
 watch(() => props.tf, () => rebuild());
 watch(() => props.entry, updateEntryLine);
+// applyOptions, not rebuild: flipping the basis keeps the same panes, and a
+// rebuild would throw away the viewport for a recolour. Nothing else re-runs
+// mountSeries on this change, so without this the pane keeps the palette it
+// happened to be built with.
+watch(() => props.aggregate, () => indexSeries?.applyOptions(aggregateColors()));
 
 /**
  * Force the chart to adopt its container's real size.

@@ -142,6 +142,7 @@ const indexEmpty = computed(() =>
                     :show-symbol-mc="settings.showSymbolMc"
                     :show-index-mc="settings.showIndexMc"
                     :show-option="settings.showOption"
+                    :aggregate="settings.aggregate"
                     :data-version="compare.dataVersion.value"
                     :is-active="isActive"
                     @select-entry="onSelectEntry"
