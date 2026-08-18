@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { positionValue, groupValue, formatValue, formatQty, parseQty } from './portfolio';
+import {
+    positionValue, groupValue, formatValue, signedDollars, positionDelta, formatQty, parseQty,
+} from './portfolio';
+
+/** How the panel composes the two: one holding's day move, ready to render. */
+const dollarChange = (deltaPerShare: number | null, qty: number | null) =>
+    signedDollars(positionDelta(deltaPerShare, qty));
 
 describe('positionValue', () => {
     it('multiplies qty by price', () => {
@@ -42,6 +48,44 @@ describe('formatValue', () => {
     it('renders an unknown value as a dash', () => {
         expect(formatValue(null)).toBe('—');
         expect(formatValue(Number.NaN)).toBe('—');
+    });
+});
+
+describe('dollarChange', () => {
+    it('scales the per-share move by the shares held, signed', () => {
+        expect(dollarChange(-0.7, 150)).toEqual({ display: '-$105', sign: -1 });
+        expect(dollarChange(1.24, 100)).toEqual({ display: '+$124', sign: 1 });
+    });
+
+    it('separates thousands and compacts past a million', () => {
+        expect(dollarChange(2.5, 1000).display).toBe('+$2,500');
+        expect(dollarChange(12.5, 100_000).display).toBe('+$1.25M');
+    });
+
+    it('is blank, not a dash, when there is nothing to say', () => {
+        // This cell is empty for every unheld symbol. A dash there would read as
+        // "we could not compute it" on a row that simply has no position.
+        expect(dollarChange(-0.69, null).display).toBe('');
+        expect(dollarChange(null, 150).display).toBe('');
+        expect(dollarChange(-0.69, 0).display).toBe('');
+    });
+
+    it('paints a sub-dollar move neutral, matching the percentage beside it', () => {
+        // The percentage derives its sign from the rounded figure too, so a
+        // red "-$0" next to a neutral "0.0%" is the disagreement being avoided.
+        expect(dollarChange(-0.0001, 150)).toEqual({ display: '$0', sign: 0 });
+    });
+
+    it('totals a group through the same formatter as a row', () => {
+        // The group header and its rows must round and sign identically —
+        // a header summing to -$1 over rows that each show "$0" is the tell.
+        const held: Record<string, number | null> = { NVDA: 124.5, AMD: -30.2, SPY: null };
+        const total = groupValue(['NVDA', 'AMD', 'SPY'], (s) => held[s] ?? null);
+        expect(signedDollars(total)).toEqual({ display: '+$94', sign: 1 });
+    });
+
+    it('says nothing for a group where no holding can be priced', () => {
+        expect(signedDollars(groupValue(['SPY'], () => null))).toEqual({ display: '', sign: 0 });
     });
 });
 

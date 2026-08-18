@@ -76,6 +76,30 @@ describe('afterMarket', () => {
 	});
 });
 
+describe('delta', () => {
+	it('is the same move in dollars per share, on the same base as the percent', () => {
+		const q: QuoteLike = { price: 101, open: 100, prevClose: 99, dayClose: 101 };
+		expect(dayChange(q, OPEN).delta).toBeCloseTo(1, 10);
+	});
+	it('is measured against prevClose before the bell, where the percent is too', () => {
+		// The base switches with the session; a delta derived from open would be
+		// NaN here and one derived from dayClose would contradict the +2.0%.
+		const q: QuoteLike = { price: 102, open: null, prevClose: 100, dayClose: null };
+		const m = dayChange(q, PRE);
+		expect(m.display).toBe('+2.0%');
+		expect(m.delta).toBeCloseTo(2, 10);
+	});
+	it('follows dayClose after hours, like the frozen percent does', () => {
+		const q: QuoteLike = { price: 100.5, open: 100, prevClose: 99, dayClose: 101 };
+		expect(dayChange(q, AFTER).delta).toBeCloseTo(1, 10);
+		expect(afterMarket(q, AFTER).delta).toBeCloseTo(-0.5, 10);
+	});
+	it('is null wherever the metric is —', () => {
+		const q: QuoteLike = { price: 100, open: null, prevClose: 99, dayClose: null };
+		expect(dayChange(q, CLOSED).delta).toBeNull();
+	});
+});
+
 describe('sign vs rounding', () => {
 	it('renders a tiny negative as a neutral 0.0%', () => {
 		const q: QuoteLike = { price: 100 - 0.0001, open: 100, prevClose: 99, dayClose: 100 - 0.0001 };
