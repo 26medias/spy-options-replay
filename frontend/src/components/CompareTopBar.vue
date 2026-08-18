@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { COMPARE_TFS, TF_LABEL, type CompareTf } from '../lib/timeframes';
+import DateField from './DateField.vue';
 import { minAvailableDate, maxAvailableDate } from '../lib/time';
 import type { WatchlistTabState } from '../composables/useSettings';
 import type { Aggregate, MemberInfo, SkippedEntry } from '../composables/useApi';
@@ -27,7 +28,8 @@ const props = defineProps<{
     watchlistOpen: boolean;
 }>();
 
-const emit = defineEmits<{
+// Declared for the type contract only; the template emits with `$emit`.
+defineEmits<{
     'update:symbol': [v: string];
     'update:date':   [v: string];
     'update:tf':     [v: CompareTf];
@@ -43,18 +45,6 @@ const emit = defineEmits<{
 const minDate = minAvailableDate();
 const maxDate = maxAvailableDate();
 
-/** `:min`/`:max` only constrain the picker — a typed or pasted value still
- *  arrives raw, which is how an empty chart with no explanation gets in. */
-function onDate(el: HTMLInputElement) {
-    if (!el.value) { el.value = props.settings.date; return; }
-    const v = el.value;
-    const clamped = v < minDate ? minDate : v > maxDate ? maxDate : v;
-    // Write the field back ourselves. When the clamp lands on the date already in
-    // state, the emitted value is unchanged, so Vue never patches `:value` and the
-    // out-of-range text the user typed stays on screen over correct state.
-    if (clamped !== v) el.value = clamped;
-    emit('update:date', clamped);
-}
 
 const selfIncluded = computed(() =>
     props.members.some((m) => m.symbol === props.settings.symbol));
@@ -117,13 +107,15 @@ const skippedDetail = computed(() => props.skipped
         />
 
         <span class="lbl">Date</span>
-        <input
-            class="date"
-            type="date"
+        <!-- NOT `<input type="date">` — see DateField.vue. WebKitGTK's native
+             picker takes a pointer grab the page cannot break out of. The clamp
+             that used to live here moved into the field, which owns its own text
+             and so cannot strand an out-of-range string over correct state. -->
+        <DateField
+            :model-value="settings.date"
             :min="minDate"
             :max="maxDate"
-            :value="settings.date"
-            @change="onDate($event.target as HTMLInputElement)"
+            @update:model-value="$emit('update:date', $event)"
         />
 
         <div class="toggles">

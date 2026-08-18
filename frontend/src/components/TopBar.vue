@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { Settings, Timeframe } from '../composables/useSettings';
+import DateField from './DateField.vue';
 import { minAvailableDate, maxAvailableDate, previousTradingDay, nextTradingDay } from '../lib/time';
 
 const props = defineProps<{
@@ -79,15 +80,15 @@ function navigate(direction: -1 | 1) {
                 title="Previous trading day"
                 @click="navigate(-1)"
             >◀</button>
-            <input
-                class="date"
-                type="date"
-                :value="settings.date"
+            <!-- NOT `<input type="date">` — see DateField.vue. WebKitGTK's native
+                 picker takes a pointer grab the page cannot break out of. -->
+            <DateField
+                :model-value="settings.date"
                 :min="minDate"
                 :max="maxDate"
                 :disabled="dailyLocked"
                 :title="dailyLocked ? 'Daily view shows the last year — date is set automatically' : ''"
-                @input="emit('update:date', ($event.target as HTMLInputElement).value)"
+                @update:model-value="emit('update:date', $event)"
             />
             <button
                 class="navbtn"
