@@ -2,13 +2,14 @@ import { ref, computed } from 'vue';
 import { createGlobalState } from '@vueuse/core';
 import { desktop, type TabKind, type TabRow } from './useDesktop';
 import {
-    REPLAY_DEFAULTS, WATCHLIST_DEFAULTS,
-    type ReplayTabState, type WatchlistTabState,
+    REPLAY_DEFAULTS, WATCHLIST_DEFAULTS, QUICKVIEW_DEFAULTS,
+    type ReplayTabState, type WatchlistTabState, type QuickViewTabState,
 } from './useSettings';
 import { maxAvailableDate } from '../lib/time';
 import { isCompareTf } from '../lib/timeframes';
+import { useWatchlists } from './useWatchlists';
 
-export type TabState = ReplayTabState | WatchlistTabState;
+export type TabState = ReplayTabState | WatchlistTabState | QuickViewTabState;
 export type Tab = { id: string; kind: TabKind; state: TabState };
 
 const DEBOUNCE_MS = 400;
@@ -16,8 +17,19 @@ const DEBOUNCE_MS = 400;
 const MAX_WRITE_RETRIES = 5;
 const ACTIVE_KEY = 'active_tab_id';
 
+const DEFAULTS_BY_KIND: Partial<Record<TabKind, () => TabState>> = {
+    replay:    () => ({ ...REPLAY_DEFAULTS }),
+    watchlist: () => ({ ...WATCHLIST_DEFAULTS }),
+    quickview: () => ({ ...QUICKVIEW_DEFAULTS }),
+};
+
 function defaultsFor(kind: TabKind): TabState {
-    return kind === 'replay' ? { ...REPLAY_DEFAULTS } : { ...WATCHLIST_DEFAULTS };
+    const make = DEFAULTS_BY_KIND[kind];
+    if (!make) {
+        console.error(`unknown tab kind ${kind}; falling back to replay defaults`);
+        return { ...REPLAY_DEFAULTS };
+    }
+    return make();
 }
 
 /**
@@ -33,7 +45,25 @@ function defaultsFor(kind: TabKind): TabState {
  *  resolve intraday to 0DTE. Deriving the allow-list from the defaults alone would
  *  therefore strip it on every load — the field would be written and never survive
  *  a restart. */
-const WATCHLIST_KEYS = new Set([...Object.keys(WATCHLIST_DEFAULTS), 'expiryMode', 'chartRange']);
+const WATCHLIST_KEYS = new Set([...Object.keys(WATCHLIST_DEFAULTS), 'expiryMode', 'chartRange', 'title']);
+
+/** Keys a quickview tab may persist. `chartRange` and `title` are hand-listed
+ *  because they have no default — deriving the allow-list from the defaults
+ *  alone would strip them on every load, so they would be written and never
+ *  survive a restart. */
+const QUICKVIEW_KEYS = new Set([...Object.keys(QUICKVIEW_DEFAULTS), 'chartRange', 'title']);
+
+export const KNOWN_KINDS = new Set<TabKind>(['replay', 'watchlist', 'quickview']);
+
+/** Longest custom name we keep. Long enough to be descriptive, short enough that
+ *  one renamed tab cannot push the rest off the strip. */
+export const MAX_TAB_TITLE = 40;
+
+/** Partial, not a total Record: a tab written by a NEWER binary reaches title()
+ *  with a kind outside the union and must still render something. */
+const GLYPHS: Partial<Record<TabKind, string>> = {
+    replay: '▶', watchlist: '☰', quickview: '◫',
+};
 
 function hydrate(kind: TabKind, raw: string): TabState {
     let parsed: Record<string, unknown> = {};
@@ -44,21 +74,38 @@ function hydrate(kind: TabKind, raw: string): TabState {
         // Unparseable state hydrates from defaults and KEEPS the tab — dropping
         // it would lose the workspace permanently once the shorter list persists.
     }
+
+    // A tab written by a NEWER binary. Hand it back exactly as stored — merging
+    // defaults in would make the stringified state differ from what is on disk,
+    // and the repair-persist below would then overwrite it.
+    // Double cast, not `any`: a foreign blob shares no required field with any
+    // known state, so a single `as TabState` is rejected as non-overlapping.
+    if (!KNOWN_KINDS.has(kind)) return parsed as unknown as TabState;
+
     if (kind === 'watchlist') {
         parsed = Object.fromEntries(
             Object.entries(parsed).filter(([k]) => WATCHLIST_KEYS.has(k)),
         );
+    } else if (kind === 'quickview') {
+        parsed = Object.fromEntries(
+            Object.entries(parsed).filter(([k]) => QUICKVIEW_KEYS.has(k)),
+        );
     }
     const state = { ...defaultsFor(kind), ...parsed } as TabState;
 
-    // Both kinds carry a date now. A tab restored on a Saturday, or before the
+    // Every kind carries a date now. A tab restored on a Saturday, or before the
     // ~22:00 ET publish, would otherwise open on a date with no data.
-    const s = state as ReplayTabState & WatchlistTabState;
+    const s = state as ReplayTabState & WatchlistTabState & QuickViewTabState;
     const max = maxAvailableDate();
     if (!s.date || s.date > max) s.date = max;
 
     // A persisted tf that was later renamed or removed would reach windowFor and 400.
     if (kind === 'watchlist' && !isCompareTf(s.tf)) s.tf = WATCHLIST_DEFAULTS.tf;
+    if (kind === 'quickview' && !isCompareTf(s.tf)) s.tf = QUICKVIEW_DEFAULTS.tf;
+    if (kind === 'quickview' && !Array.isArray(s.watchlistSelectedIds)) {
+        // null means "all groups" — 181 symbols, so 181 panes, for this user.
+        s.watchlistSelectedIds = [];
+    }
 
     return state;
 }
@@ -147,12 +194,21 @@ export const useTabs = createGlobalState(() => {
 
         // Persist repairs so a corrupt row does not re-warn on every launch.
         for (const r of rows) {
+            if (!KNOWN_KINDS.has(r.kind)) {
+                console.error(`tab ${r.id} has unknown kind ${r.kind}; leaving it untouched`);
+                continue;   // never write back a newer version's state
+            }
             const repaired = tabs.value.find((t) => t.id === r.id)!;
             if (JSON.stringify(repaired.state) !== r.state) schedulePersist(r.id);
         }
 
         if (tabs.value.length === 0) {
-            await createTab('replay');
+            try {
+                await createTab('replay');
+            } catch (e) {
+                console.error('could not create the default tab', e);
+                status.value = 'error';   // shows the existing fatal banner
+            }
             return;
         }
         const saved = await desktop.appStateGet(ACTIVE_KEY).catch(() => null);
@@ -162,17 +218,28 @@ export const useTabs = createGlobalState(() => {
     async function createTab(kind: TabKind): Promise<string> {
         const id = crypto.randomUUID();
         const state = defaultsFor(kind);
-        (state as ReplayTabState & WatchlistTabState).date = maxAvailableDate();
-        if (kind === 'watchlist') {
+        (state as ReplayTabState & WatchlistTabState & QuickViewTabState).date = maxAvailableDate();
+        if (kind === 'watchlist' || kind === 'quickview') {
             // A fresh array per tab: the defaults object is shallow-spread, and
             // `null` would mean "all groups" — 181 symbols for this user, which
             // would hit the member cap and misrepresent a third of them as the whole.
-            (state as WatchlistTabState).watchlistSelectedIds = [];
+            (state as WatchlistTabState | QuickViewTabState).watchlistSelectedIds = [];
         }
         tabs.value = [...tabs.value, { id, kind, state }];
         setActive(id);
         // Structural writes are immediate — they must survive a hard kill.
-        await desktop.tabsCreate(id, kind, JSON.stringify(state));
+        try {
+            await desktop.tabsCreate(id, kind, JSON.stringify(state));
+        } catch (e) {
+            // An active tab with no row accepts edits that go nowhere and
+            // disappears on restart. Roll it back — but assign activeId directly
+            // rather than calling setActive, which would persist '' to app_state.
+            tabs.value = tabs.value.filter((t) => t.id !== id);
+            const next = tabs.value[0]?.id ?? null;
+            activeId.value = next;
+            if (next) void desktop.appStateSet(ACTIVE_KEY, next).catch(() => {});
+            throw e;
+        }
         return id;
     }
 
@@ -185,7 +252,12 @@ export const useTabs = createGlobalState(() => {
         await desktop.tabsClose(id);
 
         if (remaining.length === 0) {
-            await createTab('replay');
+            try {
+                await createTab('replay');
+            } catch (e) {
+                console.error('could not create the default tab', e);
+                status.value = 'error';   // shows the existing fatal banner
+            }
             return;
         }
         if (activeId.value === id) {
@@ -198,18 +270,50 @@ export const useTabs = createGlobalState(() => {
         void desktop.appStateSet(ACTIVE_KEY, id).catch((e) => console.error('active write failed', e));
     }
 
-    function patchState(id: string, partial: Partial<ReplayTabState> & Partial<WatchlistTabState>) {
+    function patchState(id: string, partial: Partial<ReplayTabState> & Partial<WatchlistTabState> & Partial<QuickViewTabState>) {
         const tab = tabs.value.find((t) => t.id === id);
         if (!tab) return;
         tab.state = { ...tab.state, ...partial } as TabState;
         schedulePersist(id);
     }
 
-    function title(tab: Tab): string {
-        return tab.kind === 'replay'
-            ? `▶ ${(tab.state as ReplayTabState).symbol}`
-            : `☰ ${(tab.state as WatchlistTabState).symbol}`;
+    /** The name derived from the tab's own state, with no glyph. */
+    function derivedName(tab: Tab): string {
+        if (tab.kind === 'replay')    return (tab.state as ReplayTabState).symbol;
+        if (tab.kind === 'watchlist') return (tab.state as WatchlistTabState).symbol;
+        if (tab.kind === 'quickview') {
+            const ids = (tab.state as QuickViewTabState).watchlistSelectedIds;
+            const names = useWatchlists().listsFor(ids).map((w) => w.name);
+            if (names.length === 0) return 'Quick View';
+            // Two tabs each watching one group must be distinguishable, which a
+            // bare count is not.
+            return names.length <= 2 ? names.join(', ') : `${names[0]} +${names.length - 1}`;
+        }
+        return tab.kind;
     }
 
-    return { tabs, activeId, active, status, init, createTab, closeTab, setActive, patchState, flush, title };
+    /** What the tab is called, with no glyph — the seed for the rename box. */
+    function nameOf(tab: Tab): string {
+        const custom = (tab.state as { title?: string }).title?.trim();
+        return custom || derivedName(tab);
+    }
+
+    /** The glyph stays even on a renamed tab: without it a renamed replay tab and
+     *  a renamed quickview tab are indistinguishable in the strip. */
+    function title(tab: Tab): string {
+        return `${GLYPHS[tab.kind] ?? '?'} ${nameOf(tab)}`;
+    }
+
+    /**
+     * Sets or clears a tab's custom name. An empty or whitespace-only name clears
+     * it back to the derived title, which is also how a rename is undone.
+     */
+    function renameTab(id: string, name: string) {
+        const trimmed = name.trim().slice(0, MAX_TAB_TITLE).trim();
+        // undefined, not '': JSON.stringify drops it, so a cleared name leaves no
+        // key behind in the persisted blob.
+        patchState(id, { title: trimmed || undefined });
+    }
+
+    return { tabs, activeId, active, status, init, createTab, closeTab, setActive, patchState, flush, title, nameOf, renameTab };
 });

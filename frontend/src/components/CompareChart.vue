@@ -9,16 +9,22 @@ import type { Aggregate, Bar, McPoint } from '../composables/useApi';
 import type { EntryPoint } from '../composables/useOptionChain';
 import type { CompareTf } from '../lib/timeframes';
 import type { ChartRange } from '../composables/useSettings';
-import { comparePaneLayout } from '../lib/chartPanes';
+import { comparePaneLayout, paneTops } from '../lib/chartPanes';
+import { CANDLE_COLORS } from '../lib/chartColors';
+import { formatContract } from '../lib/ticker';
 import { gradientColor } from '../lib/mcColor';
 import { etFormatTf } from '../lib/time';
 
 const props = defineProps<{
+    /** Name for the price/MC pane badges. */
+    symbol:     string;
     symbolBars: Bar[];
     symbolMc:   McPoint[];
     indexBars:  Bar[];
     indexMc:    McPoint[];
     optBars:    Bar[];
+    /** OCC ticker of the pinned contract, for the option pane's badge. */
+    optTicker:  string | null;
     entry:      EntryPoint | null;
     entryOptPrice: number | null;
     strike:     number | null;
@@ -28,8 +34,8 @@ const props = defineProps<{
     showSymbolMc:    boolean;
     showIndexMc:     boolean;
     showOption:      boolean;
-    /** Which basis the aggregate pane plots — it decides that pane's palette. */
-    aggregate:  Aggregate;
+    /** Which basis the aggregate pane plots — the badge must name the right one. */
+    aggregate:       Aggregate;
     dataVersion: number;
     /** Restored viewport; null means fit to content on first data. */
     savedRange:  ChartRange | null;
@@ -45,6 +51,12 @@ const emit = defineEmits<{
 const container = ref<HTMLDivElement | null>(null);
 /** Pixel x of the entry marker, or null when it is off-screen / unset. */
 const entryLineX = ref<number | null>(null);
+
+interface Badge { key: string; text: string; top: number }
+const badges = ref<Badge[]>([]);
+
+/** `SeparatorConstants.SeparatorHeight` — the 1px row between two panes. */
+const SEPARATOR_HEIGHT = 1;
 
 let chart: IChartApi | null = null;
 let symbolSeries: ISeriesApi<'Candlestick'> | null = null;
@@ -83,35 +95,17 @@ const MC_OPTIONS = {
     priceLineVisible: false,
 };
 
-/**
- * The aggregate pane's palette, which follows the basis rather than the pane.
- *
- * An INDEX is chain-linked from base 100 — a unitless comparison aid, drawn in a
- * muted blue/violet so it reads as context beside the symbol rather than as a
- * second instrument. A PORTFOLIO is dollars you actually hold, and up or down is
- * the whole point of looking at it, so it takes the ordinary green/red every
- * other price pane in the app uses. Reusing the index's palette there overloads
- * hue with "which pane is this" when it already means "did this gain or lose".
- */
-function aggregateColors() {
-    const [up, down] = props.aggregate === 'portfolio'
-        ? ['#22c55e', '#ef4444']
-        : ['#60a5fa', '#a78bfa'];
-    return { upColor: up, downColor: down, wickUpColor: up, wickDownColor: down };
-}
-
 function mountSeries() {
     if (!chart) return;
     const l = layout();
     if (l.symbolPrice !== null) {
         symbolSeries = chart.addSeries(CandlestickSeries, {
-            upColor: '#22c55e', downColor: '#ef4444', borderVisible: false,
-            wickUpColor: '#22c55e', wickDownColor: '#ef4444',
+            ...CANDLE_COLORS, borderVisible: false,
         }, l.symbolPrice);
     }
     if (l.indexPrice !== null) {
         indexSeries = chart.addSeries(CandlestickSeries, {
-            ...aggregateColors(), borderVisible: false,
+            ...CANDLE_COLORS, borderVisible: false,
         }, l.indexPrice);
     }
     if (l.symbolMc !== null) symbolMcSeries = chart.addSeries(LineSeries, MC_OPTIONS, l.symbolMc);
@@ -163,6 +157,61 @@ function mountSeries() {
             });
         }
     }
+}
+
+/**
+ * Badges are DOM, not `createTextWatermark`: a watermark renders at zOrder
+ * 'bottom', so the candles draw straight through it. Nor `pane.getHTMLElement()`,
+ * which is the pane's `<tr>` row — a span appended there lands after the
+ * price-axis cell.
+ *
+ * Offset: top(i) = Sum over k<i of (paneSize(k).height + SeparatorHeight).
+ * paneSize() excludes both axes, which is the right basis.
+ */
+function updateBadges() {
+    if (!chart) { badges.value = []; return; }
+    const l = layout();
+    // `Index` is chain-linked from base 100, `Portfolio` is dollars. Naming the
+    // wrong one is worse than no badge at all.
+    const agg = props.aggregate === 'portfolio' ? 'Portfolio' : 'Index';
+    const entries: { pane: number; key: string; text: string }[] = [];
+    const push = (pane: number | null, key: string, text: string) => {
+        if (pane !== null) entries.push({ pane, key, text });
+    };
+    push(l.symbolPrice, 'symbolPrice', props.symbol);
+    push(l.indexPrice,  'indexPrice',  agg);
+    push(l.symbolMc,    'symbolMc',    `${props.symbol} · MC`);
+    push(l.indexMc,     'indexMc',     `${agg} · MC`);
+    // The pane only exists once there are bars, so a null ticker here is a race,
+    // not a steady state — label it rather than render "undefined".
+    push(l.option,      'option',      props.optTicker ? formatContract(props.optTicker) : 'Option');
+
+    const paneCount = chart.panes().length;
+    const tops = paneTops(chart, SEPARATOR_HEIGHT);
+    if (!tops) { retryBadges(); return; }
+    badgeRetries = 0;
+    badges.value = entries
+        .filter((e) => e.pane < paneCount)
+        .map((e) => ({ key: e.key, text: e.text, top: tops[e.pane] }));
+}
+
+/** paneSize() reads 0 in the tick a pane is created, so geometry is a frame late. */
+function scheduleBadges() {
+    requestAnimationFrame(() => updateBadges());
+}
+
+/**
+ * Bounded: a chart in a 0x0 container (a v-show'n tab) never draws, so its pane
+ * widgets never appear and an unbounded retry would run every frame forever. Any
+ * later trigger -- a resize, a pane toggle, activation -- calls scheduleBadges()
+ * again, and a successful read resets the budget.
+ */
+const MAX_BADGE_RETRIES = 10;
+let badgeRetries = 0;
+function retryBadges() {
+    if (badgeRetries >= MAX_BADGE_RETRIES) return;
+    badgeRetries += 1;
+    scheduleBadges();
 }
 
 function updateEntryLine() {
@@ -295,6 +344,7 @@ function applyAll() {
     optSeries?.setData(area(props.optBars));
     ensureView();
     updateEntryLine();
+    updateBadges();
 }
 
 function makeChart() {
@@ -339,6 +389,7 @@ function makeChart() {
 function clearRefs() {
     chart = null;
     entryLineX.value = null;
+    badges.value = [];
     symbolSeries = indexSeries = null;
     symbolMcSeries = indexMcSeries = null;
     optSeries = null;
@@ -368,9 +419,11 @@ function rebuild(preserveRange = true) {
     if (timeRange) runProgrammatic(() => chart?.timeScale().setVisibleRange(timeRange));
     else if (logical) runProgrammatic(() => chart?.timeScale().setVisibleLogicalRange(logical));
     updateEntryLine();
+    // A toggle changes the pane COUNT, so every offset below the change moves.
+    scheduleBadges();
 }
 
-onMounted(() => { makeChart(); applyAll(); });
+onMounted(() => { makeChart(); applyAll(); scheduleBadges(); });
 onBeforeUnmount(() => { if (emitTimer) clearTimeout(emitTimer); chart?.remove(); clearRefs(); });
 
 watch(() => props.symbolBars, applyAll, { deep: false });
@@ -394,11 +447,8 @@ watch(() => [props.showSymbolPrice, props.showIndexPrice, props.showSymbolMc,
 watch(() => [props.entry, props.strike, props.entryOptPrice], () => { if (chart) rebuild(); });
 watch(() => props.tf, () => rebuild());
 watch(() => props.entry, updateEntryLine);
-// applyOptions, not rebuild: flipping the basis keeps the same panes, and a
-// rebuild would throw away the viewport for a recolour. Nothing else re-runs
-// mountSeries on this change, so without this the pane keeps the palette it
-// happened to be built with.
-watch(() => props.aggregate, () => indexSeries?.applyOptions(aggregateColors()));
+// Text only — the pane geometry is untouched, so no rebuild and no extra frame.
+watch(() => [props.symbol, props.aggregate, props.optTicker], () => updateBadges());
 
 /**
  * Force the chart to adopt its container's real size.
@@ -424,6 +474,7 @@ function remeasure() {
     chartHeight = el.offsetHeight;
     chart.applyOptions({ autoSize: false, width: chartWidth, height: chartHeight });
     chart.applyOptions({ autoSize: true });
+    updateBadges();
 }
 
 watch(() => props.isActive, async (active) => {
@@ -447,6 +498,14 @@ onBeforeUnmount(() => { sizeObs?.disconnect(); sizeObs = null; });
 <template>
     <div class="wrapper">
         <div ref="container" class="chart"></div>
+        <!-- Badges are an overlay, not a watermark: a watermark renders under the
+             candles. pointer-events: none so a click still reaches the pane. -->
+        <span
+            v-for="b in badges"
+            :key="b.key"
+            class="badge"
+            :style="{ top: `${b.top + 2}px` }"
+        >{{ b.text }}</span>
         <!-- Same overlay ChartStack uses. lightweight-charts has no vertical-line
              primitive, so the entry marker is a positioned div whose `left` is
              recomputed from the time scale on every pan/zoom. -->
@@ -473,6 +532,23 @@ onBeforeUnmount(() => { sizeObs?.disconnect(); sizeObs = null; });
    It also stalls the ResizeObserver below, which measures this element and would
    never see a change. */
 .chart { flex: 1; min-height: 0; min-width: 0; }
+
+.badge {
+    position: absolute;
+    left: 4px;
+    z-index: 3;
+    pointer-events: none;
+    font-family: var(--mono);
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    line-height: 1.2;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: rgba(13,15,23,0.78);
+    color: var(--text-dim);
+    white-space: nowrap;
+}
 
 .vline {
     position: absolute;

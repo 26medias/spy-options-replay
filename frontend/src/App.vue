@@ -5,7 +5,8 @@ import { listen } from '@tauri-apps/api/event';
 import TabBar from './components/TabBar.vue';
 import ReplayTab from './components/ReplayTab.vue';
 import WatchlistTab from './components/WatchlistTab.vue';
-import { useTabs } from './composables/useTabs';
+import QuickViewTab from './components/QuickViewTab.vue';
+import { useTabs, KNOWN_KINDS } from './composables/useTabs';
 import { isDesktop, sidecarError, type TabKind } from './composables/useDesktop';
 
 const tabs = useTabs();
@@ -107,11 +108,29 @@ const onCreate = (kind: TabKind) => void tabs.createTab(kind);
                 :is-active="t.id === tabs.activeId.value"
             />
             <WatchlistTab
-                v-else
+                v-if="t.kind === 'watchlist'"
                 v-show="t.id === tabs.activeId.value"
                 :tab="t"
                 :is-active="t.id === tabs.activeId.value"
             />
+            <QuickViewTab
+                v-if="t.kind === 'quickview'"
+                v-show="t.id === tabs.activeId.value"
+                :tab="t"
+                :is-active="t.id === tabs.activeId.value"
+            />
+            <!-- No v-else: a kind this build does not know is a tab written by a
+                 NEWER binary. hydrate() hands its state back untouched and never
+                 rewrites it, so say so rather than rendering it as some other
+                 kind against a state blob of the wrong shape. -->
+            <div
+                v-if="!KNOWN_KINDS.has(t.kind)"
+                v-show="t.id === tabs.activeId.value"
+                class="unknown-kind"
+            >
+                This tab was created by a newer version of the app. Update to open it —
+                nothing has been changed or lost.
+            </div>
         </template>
     </div>
 </template>
@@ -120,4 +139,5 @@ const onCreate = (kind: TabKind) => void tabs.createTab(kind);
 .app { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
 .fatal { margin: 12px; padding: 12px 14px; border: 1px solid var(--red, #ef4444); border-radius: var(--r); color: var(--red, #ef4444); }
 .warn  { margin: 8px 12px 0; padding: 8px 12px; border: 1px solid var(--amber, #f59e0b); border-radius: var(--r); color: var(--amber, #f59e0b); font-size: 13px; }
+.unknown-kind { margin: 12px; padding: 12px 14px; border: 1px solid var(--amber, #f59e0b); border-radius: var(--r); color: var(--amber, #f59e0b); font-size: 13px; }
 </style>

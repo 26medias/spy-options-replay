@@ -128,11 +128,13 @@ const indexEmpty = computed(() =>
         <main class="main">
             <div class="chart-col">
                 <CompareChart
+                    :symbol="settings.symbol"
                     :symbol-bars="compare.symbolBars.value"
                     :symbol-mc="compare.symbolMc.value"
                     :index-bars="compare.indexBars.value"
                     :index-mc="compare.indexMc.value"
                     :opt-bars="compare.chain.optBars.value"
+                    :opt-ticker="compare.chain.ticker.value"
                     :entry="compare.chain.entry.value"
                     :entry-opt-price="compare.chain.entryOptPrice.value"
                     :strike="compare.chain.strike.value"

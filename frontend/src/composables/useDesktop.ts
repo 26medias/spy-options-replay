@@ -2,7 +2,7 @@ import { ref, type Ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
-export type TabKind = 'replay' | 'watchlist';
+export type TabKind = 'replay' | 'watchlist' | 'quickview';
 export type TabRow = { id: string; kind: TabKind; position: number; state: string };
 export type Watchlist = { id: string; name: string; symbols: string[] };
 /** A portfolio holding. Keyed by symbol and shared by every watchlist showing it. */

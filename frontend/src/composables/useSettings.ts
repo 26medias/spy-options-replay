@@ -65,6 +65,13 @@ export interface ReplayTabState extends Settings {
      * the store still polls the union across visible tabs on one timer.
      */
     watchlistSelectedIds: string[] | null;
+    /**
+     * User-chosen tab name. Undefined or empty means "derive it from the state".
+     * Deliberately has NO default: like `expiryMode` and `chartRange` it must be
+     * hand-listed in useTabs' key allow-lists, or it is stripped on every load
+     * and the rename never survives a restart.
+     */
+    title?: string;
 }
 export interface WatchlistTabState {
     symbol: string;
@@ -93,6 +100,13 @@ export interface WatchlistTabState {
     /** Mirrors ReplayTabState so WatchlistPanel.vue is reused unmodified. */
     watchlistOpen: boolean;
     watchlistSelectedIds: string[] | null;
+    /**
+     * User-chosen tab name. Undefined or empty means "derive it from the state".
+     * Deliberately has NO default: like `expiryMode` and `chartRange` it must be
+     * hand-listed in useTabs' key allow-lists, or it is stripped on every load
+     * and the rename never survives a restart.
+     */
+    title?: string;
 }
 
 export const REPLAY_DEFAULTS: ReplayTabState = {
@@ -124,4 +138,38 @@ export const WATCHLIST_DEFAULTS: WatchlistTabState = {
     ctype:  'call',
     watchlistOpen: true,
     watchlistSelectedIds: null,
+};
+
+export interface QuickViewTabState {
+    date: string;
+    tf:   CompareTf;
+    mode: 'price' | 'mc';
+    watchlistOpen: boolean;
+    watchlistSelectedIds: string[] | null;
+    chartRange?: ChartRange;
+    /** Clicked marker in SECONDS — matching ChartRange and MouseEventParams.time. */
+    markerTs?: number | null;
+    /**
+     * User-chosen tab name. Undefined or empty means "derive it from the state".
+     * Deliberately has NO default: like `expiryMode` and `chartRange` it must be
+     * hand-listed in useTabs' key allow-lists, or it is stripped on every load
+     * and the rename never survives a restart.
+     */
+    title?: string;
+}
+
+/**
+ * MUST STAY FLAT, like WATCHLIST_DEFAULTS: defaultsFor() shallow-spreads this,
+ * so an array literal here would be shared by every tab in the session. `null`
+ * is safe; createTab() assigns a fresh [] and hydrate() normalises null to [].
+ */
+export const QUICKVIEW_DEFAULTS: QuickViewTabState = {
+    date: todayISO(),
+    // '15m', not the watchlist tab's '1d': this tab answers "what is the market
+    // doing now" across many names.
+    tf:   '15m',
+    mode: 'price',
+    watchlistOpen: true,
+    watchlistSelectedIds: null,
+    markerTs: null,
 };

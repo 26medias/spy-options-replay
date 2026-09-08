@@ -120,11 +120,13 @@ defineExpose({ explorer, getSettings: () => settings.value });
 
         <main class="main">
             <ChartStack
+                :symbol="settings.symbol"
                 :underlying-bars="explorer.visibleUnderlyingBars.value"
                 :entry="explorer.entry.value"
                 :selected-trade="explorer.selectedTrade.value"
                 :strike="explorer.strike.value"
                 :opt-bars="explorer.visibleOptBars.value"
+                :opt-ticker="explorer.ticker.value"
                 :entry-opt-price="explorer.entryOptPrice.value"
                 :mc="explorer.visibleMc.value"
                 :timeframe="settings.timeframe"

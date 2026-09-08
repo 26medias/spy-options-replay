@@ -9,13 +9,22 @@ import {
 } from '../lib/portfolio';
 import type { NormalizedQuote } from '../composables/useApi';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
     wl: ReturnType<typeof useWatchlists>;
     currentSymbol: string;
     isActive: boolean;
     /** Owned by the tab. null = all groups, [] = none, else explicit ids. */
     selectedIds: string[] | null;
-}>();
+    /**
+     * Whether a row click selects a symbol. Quick View has no single current
+     * symbol, so there the row body is inert — and the tooltip, the hand cursor
+     * and the hover accent go with the behaviour, because they ARE the
+     * affordance: leaving them over a dead click is worse than no click at all.
+     * Only the row-level select is gated. The `×` button and the qty chip are
+     * `@click.stop` and keep working in every tab.
+     */
+    selectable?: boolean;
+}>(), { selectable: true });
 const wl = props.wl;
 const positions = usePositions();
 const emit = defineEmits<{
@@ -25,6 +34,11 @@ const emit = defineEmits<{
 
 /** The groups THIS tab shows, resolved against the live lists. */
 const selectedLists = computed(() => wl.listsFor(props.selectedIds));
+
+/** Gated on `selectable` — see the prop. */
+function onRowClick(sym: string) {
+    if (props.selectable) emit('select-symbol', sym);
+}
 
 function toggleSelected(id: string) {
     // `null` means "all", so materialise it before removing one.
@@ -272,9 +286,9 @@ function confirmDelete(id: string, name: string) {
                     v-for="sym in w.symbols"
                     :key="sym"
                     class="row"
-                    :class="{ active: sym === currentSymbol, portfolio: showPortfolio }"
-                    :title="`Show ${sym} chart`"
-                    @click="emit('select-symbol', sym)"
+                    :class="{ active: selectable && sym === currentSymbol, portfolio: showPortfolio, inert: !selectable }"
+                    :title="selectable ? `Show ${sym} chart` : undefined"
+                    @click="onRowClick(sym)"
                 >
                     <div class="row-main">
                         <span class="sym">{{ sym }}</span>
@@ -413,6 +427,13 @@ function confirmDelete(id: string, name: string) {
 .row:hover .sym { color: var(--accent); }
 .row.active { background: var(--bg); }
 .row.active .sym { color: var(--accent); font-weight: 600; }
+/* Not selectable: the tooltip, the pointer cursor and the hover accent are the
+   affordance, so all three are suppressed together — removing only the tooltip
+   leaves a row that still looks clickable and does nothing. The qty chip's own
+   hover rules further down are untouched: it stays live in every tab. */
+.row.inert { cursor: default; }
+.row.inert:hover { background: none; }
+.row.inert:hover .sym { color: var(--text); }
 /* FIXED track widths, not `auto`. Every row is its own grid container, so `auto`
    sizes each row's columns to that row's own content — "55.62" and "478.55" then
    land in different places and the column reads as ragged. Only a fixed track

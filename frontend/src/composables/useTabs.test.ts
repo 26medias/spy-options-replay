@@ -289,3 +289,170 @@ describe('watchlist tab state', () => {
         expect(t.tabs.value[0].state).not.toHaveProperty('name');   // allow-list still filters
     });
 });
+
+describe('quickview tab state', () => {
+    beforeEach(() => localStorage.clear());
+
+    it('creates a quickview tab from its own defaults, not the watchlist branch', async () => {
+        const { useTabs } = await fresh();
+        const t = useTabs();
+        await t.init();
+        const id = await t.createTab('quickview');
+        const tab = t.tabs.value.find((x) => x.id === id)!;
+        expect(tab.kind).toBe('quickview');
+        expect((tab.state as Record<string, unknown>).mode).toBe('price');
+        expect((tab.state as Record<string, unknown>).symbol).toBeUndefined();
+    });
+
+    it('gives each quickview tab its own selection array', async () => {
+        const { useTabs } = await fresh();
+        const t = useTabs();
+        await t.init();
+        const a = await t.createTab('quickview');
+        const b = await t.createTab('quickview');
+        const sa = t.tabs.value.find((x) => x.id === a)!.state as Record<string, unknown>;
+        const sb = t.tabs.value.find((x) => x.id === b)!.state as Record<string, unknown>;
+        expect(sa.watchlistSelectedIds).toEqual([]);
+        expect(sa.watchlistSelectedIds).not.toBe(sb.watchlistSelectedIds);
+    });
+
+    it('normalises a null selection to [] on hydrate', async () => {
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        await desktop.tabsCreate('a', 'quickview', JSON.stringify({ watchlistSelectedIds: null }));
+        const t = useTabs();
+        await t.init();
+        expect((t.tabs.value[0].state as Record<string, unknown>).watchlistSelectedIds).toEqual([]);
+    });
+
+    it('normalises an unparseable blob to [] rather than all groups', async () => {
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        await desktop.tabsCreate('a', 'quickview', 'not json');
+        const t = useTabs();
+        await t.init();
+        expect((t.tabs.value[0].state as Record<string, unknown>).watchlistSelectedIds).toEqual([]);
+    });
+
+    it('drops unknown keys but keeps mode, markerTs and chartRange', async () => {
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        await desktop.tabsCreate('a', 'quickview', JSON.stringify({
+            mode: 'mc', markerTs: 123, chartRange: { from: 1, to: 2 }, bogus: 1,
+        }));
+        const t = useTabs();
+        await t.init();
+        const s = t.tabs.value[0].state as Record<string, unknown>;
+        expect(s.mode).toBe('mc');
+        expect(s.markerTs).toBe(123);
+        expect(s.chartRange).toEqual({ from: 1, to: 2 });
+        expect(s.bogus).toBeUndefined();
+    });
+
+    it('resets an invalid persisted timeframe', async () => {
+        // The tf guard is gated on kind === 'watchlist' today; an unextended
+        // gate lets a stale tf reach windowFor and 400 on every pane.
+        const { useTabs } = await fresh();
+        const { QUICKVIEW_DEFAULTS } = await import('./useSettings');
+        const { desktop } = await import('./useDesktop');
+        await desktop.tabsCreate('a', 'quickview', JSON.stringify({ tf: '5y' }));
+        const t = useTabs();
+        await t.init();
+        expect((t.tabs.value[0].state as Record<string, unknown>).tf).toBe(QUICKVIEW_DEFAULTS.tf);
+    });
+
+    it('leaves a tab of an unrecognised kind untouched and does not rewrite it', async () => {
+        // A tab written by a NEWER binary. Rewriting its kind to 'replay' would
+        // merge REPLAY_DEFAULTS into the foreign blob and the repair-persist at
+        // useTabs.ts:149-152 would write that mongrel back, destroying it.
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        const blob = JSON.stringify({ somethingNew: 42 });
+        await desktop.tabsCreate('a', 'futurekind' as never, blob);
+        const t = useTabs();
+        await t.init();
+        expect(t.tabs.value[0].kind).toBe('futurekind');
+        // MUST flush before reading: the repair-persist at useTabs.ts:149-152 is
+        // debounced ~400ms, so a synchronous tabsList() reads the original blob
+        // even on a build that IS about to overwrite it — which made this test
+        // pass on the very build it exists to catch.
+        await t.flush();
+        const rows = await desktop.tabsList();
+        expect(rows[0].state).toBe(blob);
+    });
+
+    it('titles quickview tabs by their selected groups', async () => {
+        const { useTabs } = await fresh();
+        const t = useTabs();
+        await t.init();
+        const id = await t.createTab('quickview');
+        const tab = t.tabs.value.find((x) => x.id === id)!;
+        expect(t.title(tab)).toContain('Quick View');
+    });
+
+    it('shows a custom name in place of the derived one, keeping the glyph', async () => {
+        const { useTabs } = await fresh();
+        const t = useTabs();
+        await t.init();
+        const id = t.tabs.value[0].id;
+        t.renameTab(id, 'Morning book');
+        expect(t.title(t.tabs.value[0])).toBe('\u25b6 Morning book');
+        expect(t.nameOf(t.tabs.value[0])).toBe('Morning book');
+    });
+
+    it('clears a whitespace-only rename back to the derived title', async () => {
+        const { useTabs } = await fresh();
+        const t = useTabs();
+        await t.init();
+        const id = t.tabs.value[0].id;
+        t.renameTab(id, 'Morning book');
+        t.renameTab(id, '   ');
+        expect(t.title(t.tabs.value[0])).toBe('\u25b6 SPY');
+    });
+
+    it('caps a custom name so one tab cannot push the rest off the strip', async () => {
+        const { useTabs, MAX_TAB_TITLE } = await fresh();
+        const t = useTabs();
+        await t.init();
+        t.renameTab(t.tabs.value[0].id, 'x'.repeat(MAX_TAB_TITLE + 20));
+        expect(t.nameOf(t.tabs.value[0])).toHaveLength(MAX_TAB_TITLE);
+    });
+
+    it('restores a persisted custom name on a watchlist tab', async () => {
+        // The allow-list trap that already caught expiryMode and chartRange:
+        // `title` has no default, so a WATCHLIST_KEYS derived from the defaults
+        // alone strips it on load and the rename never survives a restart.
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        vi.spyOn(desktop, 'tabsList').mockResolvedValue([
+            { id: 'w1', kind: 'watchlist', position: 0, state: JSON.stringify({ symbol: 'SPY', tf: '1d', title: 'Energy' }) },
+        ]);
+        const t = useTabs();
+        await t.init();
+        expect(t.title(t.tabs.value[0])).toBe('\u2630 Energy');
+    });
+
+    it('restores a persisted custom name on a quickview tab', async () => {
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        vi.spyOn(desktop, 'tabsList').mockResolvedValue([
+            { id: 'q1', kind: 'quickview', position: 0, state: JSON.stringify({ tf: '15m', watchlistSelectedIds: [], title: 'Board' }) },
+        ]);
+        const t = useTabs();
+        await t.init();
+        expect(t.title(t.tabs.value[0])).toBe('\u25eb Board');
+    });
+
+    it('writes a rename through to the store', async () => {
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        const t = useTabs();
+        await t.init();
+        const id = await t.createTab('watchlist');
+        t.renameTab(id, 'Energy');
+        await t.flush();   // the write is debounced ~400ms
+        const rows = await desktop.tabsList();
+        const row = rows.find((r) => r.id === id)!;
+        expect(JSON.parse(row.state).title).toBe('Energy');
+    });
+});

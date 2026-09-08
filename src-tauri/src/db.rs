@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Managed Tauri state. `rusqlite::Connection` is `!Sync`, so it must live behind
 /// a Mutex. A pool buys nothing for a single-user desktop app and under WAL would
@@ -97,6 +97,31 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
              );",
         )?;
         tx.pragma_update(None, "user_version", 3)?;
+    }
+    if current < 4 {
+        // SQLite cannot ALTER a CHECK, so a third tab kind means rebuilding the
+        // table. Columns are named on BOTH sides of the INSERT: a bare SELECT *
+        // silently misassigns if the column sets ever diverge.
+        //
+        // No BEGIN/COMMIT and no foreign_keys toggle: `migrate` is already inside
+        // conn.unchecked_transaction() (db.rs:47), where an inner BEGIN errors
+        // ("cannot start a transaction within a transaction") and PRAGMA
+        // foreign_keys is a verified no-op. That is also why this rebuild and its
+        // version stamp are atomic under SIGKILL for free — do NOT "harden" it
+        // with explicit transaction control; that is what would break it.
+        tx.execute_batch(
+            "CREATE TABLE tabs_new (
+                 id       TEXT PRIMARY KEY,
+                 kind     TEXT NOT NULL CHECK (kind IN ('replay','watchlist','quickview')),
+                 position INTEGER NOT NULL,
+                 state    TEXT NOT NULL
+             );
+             INSERT INTO tabs_new (id, kind, position, state)
+                  SELECT id, kind, position, state FROM tabs;
+             DROP TABLE tabs;
+             ALTER TABLE tabs_new RENAME TO tabs;",
+        )?;
+        tx.pragma_update(None, "user_version", 4)?;
     }
     tx.commit()
 }
@@ -271,11 +296,159 @@ mod tests {
     #[test]
     fn tabs_table_rejects_unknown_kind() {
         let conn = mem();
+        for (i, kind) in ["replay", "watchlist", "quickview"].iter().enumerate() {
+            conn.execute(
+                "INSERT INTO tabs (id, kind, position, state) VALUES (?1, ?2, ?3, '{}')",
+                rusqlite::params![kind, kind, i as i64],
+            )
+            .unwrap_or_else(|e| panic!("CHECK constraint should accept {kind}: {e}"));
+        }
         let err = conn.execute(
-            "INSERT INTO tabs (id, kind, position, state) VALUES ('a', 'bogus', 0, '{}')",
+            "INSERT INTO tabs (id, kind, position, state) VALUES ('a', 'bogus', 9, '{}')",
             [],
         );
         assert!(err.is_err(), "CHECK constraint should reject unknown kinds");
+    }
+
+    /// A real v3 database: the v1 DDL plus the v2/v3 positions table, stamped at 3.
+    /// This is the ONLY fixture that reaches `migrate` with current == 3, which is
+    /// the path every installed database takes. Tests built on `mem()` start at
+    /// version 0 and cannot catch a SCHEMA_VERSION that was never bumped.
+    fn v3_db() -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE tabs (
+                 id       TEXT PRIMARY KEY,
+                 kind     TEXT NOT NULL CHECK (kind IN ('replay','watchlist')),
+                 position INTEGER NOT NULL,
+                 state    TEXT NOT NULL
+             );
+             CREATE TABLE app_state (
+                 key   TEXT PRIMARY KEY,
+                 value TEXT NOT NULL
+             );
+             CREATE TABLE watchlists (
+                 id         TEXT PRIMARY KEY,
+                 name       TEXT NOT NULL,
+                 symbols    TEXT NOT NULL,
+                 position   INTEGER NOT NULL,
+                 updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+             );
+             CREATE TABLE IF NOT EXISTS positions (
+                 symbol     TEXT PRIMARY KEY,
+                 qty        REAL NOT NULL,
+                 updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+             );
+             INSERT INTO tabs (id, kind, position, state)
+                  VALUES ('r1', 'replay', 0, '{\"symbol\":\"SPY\"}'),
+                         ('w1', 'watchlist', 1, '{\"symbol\":\"QQQ\"}');",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 3).unwrap();
+        conn
+    }
+
+    #[test]
+    fn v3_migrates_to_4_and_preserves_rows() {
+        let conn = v3_db();
+        migrate(&conn).unwrap();
+
+        // The LITERAL 4, not SCHEMA_VERSION: asserting the constant would pass if
+        // someone "fixed" a failure by moving the constant instead of the DDL.
+        let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 4);
+
+        let rows: Vec<(String, String, i64, String)> = conn
+            .prepare("SELECT id, kind, position, state FROM tabs ORDER BY position")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("r1".to_string(), "replay".to_string(), 0, "{\"symbol\":\"SPY\"}".to_string()),
+                ("w1".to_string(), "watchlist".to_string(), 1, "{\"symbol\":\"QQQ\"}".to_string()),
+            ]
+        );
+
+        for t in ["app_state", "watchlists", "positions"] {
+            let n: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                    [t], |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(n, 1, "table {t} missing after v4");
+        }
+    }
+
+    #[test]
+    fn v4_tabs_accepts_quickview_and_still_rejects_unknown() {
+        let conn = v3_db();
+        migrate(&conn).unwrap();
+
+        conn.execute(
+            "INSERT INTO tabs (id, kind, position, state) VALUES ('q1','quickview',2,'{}')",
+            [],
+        )
+        .expect("quickview must be accepted after v4");
+
+        // Anti-cheat: a rebuild that "works" by dropping the CHECK passes the
+        // assertion above and fails this one.
+        assert!(
+            conn.execute(
+                "INSERT INTO tabs (id, kind, position, state) VALUES ('x1','bogus',3,'{}')",
+                [],
+            )
+            .is_err(),
+            "CHECK constraint was dropped by the rebuild"
+        );
+    }
+
+    /// Structural shape, asserted through PRAGMA table_info rather than the DDL text.
+    /// After ALTER TABLE ... RENAME, SQLite stores the schema QUOTED as
+    /// `CREATE TABLE "tabs"`, so any test grepping sqlite_master.sql fails for the
+    /// wrong reason. table_info covers column count, order, names, declared types,
+    /// every NOT NULL flag, the absence of defaults and the PK in one assertion.
+    #[test]
+    fn v4_tabs_keeps_its_structure_and_constraints() {
+        let conn = v3_db();
+        migrate(&conn).unwrap();
+
+        let cols: Vec<(i64, String, String, i64, i64)> = conn
+            .prepare("PRAGMA table_info(tabs)")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(5)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(
+            cols,
+            vec![
+                (0, "id".to_string(),       "TEXT".to_string(),    0, 1),
+                (1, "kind".to_string(),     "TEXT".to_string(),    1, 0),
+                (2, "position".to_string(), "INTEGER".to_string(), 1, 0),
+                (3, "state".to_string(),    "TEXT".to_string(),    1, 0),
+            ]
+        );
+
+        assert!(conn.execute("INSERT INTO tabs (id,kind,position,state) VALUES ('r1','replay',9,'{}')", []).is_err(),
+                "duplicate id must still be rejected");
+        assert!(conn.execute("INSERT INTO tabs (id,kind,position,state) VALUES ('n1','replay',9,NULL)", []).is_err(),
+                "NULL state must still be rejected");
+        assert!(conn.execute("INSERT INTO tabs (id,kind,position,state) VALUES ('n2','replay',NULL,'{}')", []).is_err(),
+                "NULL position must still be rejected");
+        // A CHECK that evaluates to NULL PASSES in SQLite (verified), so dropping
+        // NOT NULL from `kind` would sail past the anti-cheat test above. A NULL
+        // kind then makes tabs.rs's `r.get(1)` into String return InvalidColumnType,
+        // tabs_list returns Err, and the whole workspace sits behind the fatal banner.
+        assert!(conn.execute("INSERT INTO tabs (id,kind,position,state) VALUES ('n3',NULL,9,'{}')", []).is_err(),
+                "NULL kind must be rejected");
+        // Do NOT add a NULL-id assertion: PRIMARY KEY does not imply NOT NULL on a
+        // rowid table (verified), so a faithful rebuild accepts a NULL id.
     }
 }
 

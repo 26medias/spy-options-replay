@@ -102,3 +102,35 @@ describe('comparePaneLayout', () => {
 		})).toEqual({ symbolPrice: 0, indexPrice: null, symbolMc: null, indexMc: null, option: 1 });
 	});
 });
+
+import { paneTops } from './chartPanes';
+
+describe('paneTops', () => {
+	/** Mirrors lightweight-charts: panes() reads the model, paneSize() the widget. */
+	function chartWith(heights: (number | 'missing')[], modelPanes = heights.length) {
+		return {
+			panes: () => new Array(modelPanes).fill(null),
+			paneSize: (i: number) => {
+				const h = heights[i];
+				// ensureDefined()'s message, verbatim, so the test fails the same way.
+				if (h === undefined || h === 'missing') throw new Error('Value is undefined');
+				return { height: h };
+			},
+		};
+	}
+
+	it('accumulates each pane top and appends the total', () => {
+		expect(paneTops(chartWith([100, 50, 25]), 1)).toEqual([0, 101, 152, 178]);
+	});
+
+	it('returns [0] for a chart with no panes', () => {
+		expect(paneTops(chartWith([]), 1)).toEqual([0]);
+	});
+
+	it('returns null when a pane the model reports has no widget yet', () => {
+		// The real failure: panes() already counts the pane added this tick, but
+		// its widget appears only on the next draw. Without the guard this throws
+		// out of a mounted hook and stalls Vue's flush queue for the whole app.
+		expect(paneTops(chartWith([100, 50], 3), 1)).toBeNull();
+	});
+});

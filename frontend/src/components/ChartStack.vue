@@ -24,16 +24,21 @@ import {
 import type { Bar, McResponse } from '../composables/useApi';
 import type { ChartRange } from '../composables/useSettings';
 import type { EntryPoint, TradeRecord } from '../composables/useExplorer';
-import { chartPaneLayout } from '../lib/chartPanes';
+import { chartPaneLayout, paneTops } from '../lib/chartPanes';
+import { formatContract } from '../lib/ticker';
 import { gradientColor } from '../lib/mcColor';
 import { etFormat, etTimestamp } from '../lib/time';
 
 const props = defineProps<{
+    /** Name for the price pane's badge. */
+    symbol: string;
     underlyingBars: Bar[];
     entry: EntryPoint | null;
     selectedTrade: TradeRecord | null;
     strike: number | null;
     optBars: Bar[];
+    /** OCC ticker of the pinned contract, for the option pane's badge. */
+    optTicker: string | null;
     entryOptPrice: number | null;
     mc: McResponse | null;
     timeframe: 'minute' | 'daily';
@@ -63,6 +68,12 @@ const closeLineX = ref<number | null>(null);
 const entryLineX = ref<number | null>(null);
 const tradeEntryLineX = ref<number | null>(null);
 const tradeExitLineX  = ref<number | null>(null);
+
+interface Badge { key: string; text: string; top: number }
+const badges = ref<Badge[]>([]);
+
+/** `SeparatorConstants.SeparatorHeight` — the 1px row between two panes. */
+const SEPARATOR_HEIGHT = 1;
 
 let chart:        IChartApi | null = null;
 let spySeries:    ISeriesApi<'Candlestick'> | null = null;
@@ -98,6 +109,59 @@ function currentPaneLayout() {
         showMc:     props.showMc,
         showOption: props.optBars.length > 0,
     });
+}
+
+/**
+ * Badges are DOM, not `createTextWatermark`: a watermark renders at zOrder
+ * 'bottom', so the candles draw straight through it. Nor `pane.getHTMLElement()`,
+ * which is the pane's `<tr>` row — a span appended there lands after the
+ * price-axis cell.
+ *
+ * Offset: top(i) = Sum over k<i of (paneSize(k).height + SeparatorHeight).
+ * paneSize() excludes both axes, which is the right basis.
+ */
+function updateBadges() {
+    if (!chart) { badges.value = []; return; }
+    const l = currentPaneLayout();
+    const entries: { pane: number; key: string; text: string }[] = [];
+    const push = (pane: number | null, key: string, text: string) => {
+        if (pane !== null) entries.push({ pane, key, text });
+    };
+    push(l.spy,    'spy',    props.symbol);
+    push(l.volume, 'volume', 'Volume');
+    push(l.mcFast, 'mcFast', 'MC fast');
+    push(l.mcMid,  'mcMid',  'MC mid');
+    push(l.mcSlow, 'mcSlow', 'MC slow');
+    // The pane only exists once there are bars, so a null ticker here is a race,
+    // not a steady state — label it rather than render "undefined".
+    push(l.option, 'option', props.optTicker ? formatContract(props.optTicker) : 'Option');
+
+    const paneCount = chart.panes().length;
+    const tops = paneTops(chart, SEPARATOR_HEIGHT);
+    if (!tops) { retryBadges(); return; }
+    badgeRetries = 0;
+    badges.value = entries
+        .filter((e) => e.pane < paneCount)
+        .map((e) => ({ key: e.key, text: e.text, top: tops[e.pane] }));
+}
+
+/** paneSize() reads 0 in the tick a pane is created, so geometry is a frame late. */
+function scheduleBadges() {
+    requestAnimationFrame(() => updateBadges());
+}
+
+/**
+ * Bounded: a chart in a 0x0 container (a v-show'n tab) never draws, so its pane
+ * widgets never appear and an unbounded retry would run every frame forever. Any
+ * later trigger -- a resize, a pane toggle, activation -- calls scheduleBadges()
+ * again, and a successful read resets the budget.
+ */
+const MAX_BADGE_RETRIES = 10;
+let badgeRetries = 0;
+function retryBadges() {
+    if (badgeRetries >= MAX_BADGE_RETRIES) return;
+    badgeRetries += 1;
+    scheduleBadges();
 }
 
 function updateOverlayLines() {
@@ -248,6 +312,7 @@ function makeChart() {
 
 function clearChartRefs() {
     chart        = null;
+    badges.value = [];
     spySeries    = null;
     optSeries    = null;
     spyMarkers   = null;
@@ -271,6 +336,7 @@ function populateChart() {
     applyMc();
     applyVolumeData();
     updateOverlayLines();
+    updateBadges();
 }
 
 function rebuildChart(preserveVisibleRange = true) {
@@ -296,6 +362,8 @@ function rebuildChart(preserveVisibleRange = true) {
         resizeObs = new ResizeObserver(() => updateOverlayLines());
         resizeObs.observe(container.value);
     }
+    // A toggle changes the pane COUNT, so every offset below the change moves.
+    scheduleBadges();
 }
 
 // Viewport policy, matching TradingView and CompareChart: the user's zoom/pan is
@@ -499,10 +567,14 @@ function applyOptData() {
             entryPriceLn = null;
         }
         if (optSeries) optSeries.setData([]);
+        scheduleBadges();
         return;
     }
+    // The option pane is added here, NOT by a rebuild, so the first contract
+    // resizes every pane above it with nothing else to hang an update off.
     ensureOptSeries();
     if (!optSeries) return;
+    scheduleBadges();
 
     const entryMs = props.entry ? props.entry.tsSec * 1000 : null;
     const data: AreaData[] = props.optBars.map((b) => {
@@ -589,6 +661,7 @@ function applyMc() {
 onMounted(() => {
     makeChart();
     populateChart();
+    scheduleBadges();
     if (container.value) {
         // Also re-measures: `autoSize`'s own observer does not fire when a
         // SIBLING resizes the container (the watchlist panel does exactly that),
@@ -614,6 +687,8 @@ watch(() => props.strike,         applySpyPriceLines);
 watch(() => props.optBars,        applyOptData, { deep: false });
 watch(() => props.entryOptPrice,  applyOptData);
 watch(() => props.mc, applyMc, { deep: false });
+// Text only — the pane geometry is untouched, so no rebuild and no extra frame.
+watch(() => [props.symbol, props.optTicker], () => updateBadges());
 
 watch(() => props.showPrice, () => {
     if (!chart) return;
@@ -653,6 +728,7 @@ function remeasure() {
     chart.applyOptions({ autoSize: false, width: lastW, height: lastH });
     chart.applyOptions({ autoSize: true });
     updateOverlayLines();
+    updateBadges();
 }
 let lastW = 0;
 let lastH = 0;
@@ -667,6 +743,14 @@ watch(() => props.isActive, async (active) => {
 <template>
     <div class="wrapper">
         <div ref="container" class="chart"></div>
+        <!-- Badges are an overlay, not a watermark: a watermark renders under the
+             candles. pointer-events: none so a click still reaches the pane. -->
+        <span
+            v-for="b in badges"
+            :key="b.key"
+            class="badge"
+            :style="{ top: `${b.top + 2}px` }"
+        >{{ b.text }}</span>
         <div
             v-if="openLineX !== null"
             class="vline open"
@@ -725,6 +809,23 @@ watch(() => props.isActive, async (active) => {
         height: 45vh;
         min-height: 280px;
     }
+}
+
+.badge {
+    position: absolute;
+    left: 4px;
+    z-index: 3;
+    pointer-events: none;
+    font-family: var(--mono);
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    line-height: 1.2;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: rgba(13,15,23,0.78);
+    color: var(--text-dim);
+    white-space: nowrap;
 }
 
 .vline {
