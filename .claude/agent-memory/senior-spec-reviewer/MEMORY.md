@@ -9,3 +9,9 @@
 - [Two-gate review workflow](reference_review_workflow.md) — where specs/plans live and how the spec→plan double gate runs
 - [Multi-branch shared app.db](project_multi_branch_shared_db.md) — one DB across local branches, so schema downgrade is a live risk on every migration review
 - [Migration review checklist](feedback_migration_review_checklist.md) — run sqlite3, check the SCHEMA_VERSION constant, and distrust tests built on fresh in-memory DBs
+- [MarketCycle warmup is ~120 bars, not 16](reference_marketcycle_warmup_convergence.md) — index 15 is where NaN stops, not where values converge; measured signal flips per prefetch length
+- [Mutation-test the fixture, not just the assertions](feedback_mutation_test_fixtures.md) — smooth fixtures let source-series/valuation mutants survive a whole plan; prefer identity assertions
+- [noEmit is not self-enforcing](reference_tsc_noemit_not_self_enforcing.md) — allowImportingTsExtensions without noEmit errors AND still emits .js into the imported repo; add noEmitOnError
+- [Stale .js twin resolver order, measured](reference_stale_js_twin_resolution_order.md) — vitest loads the twin, tsx loads the .ts; a .ts specifier is immune; a stale *.test.js runs as an extra suite
+- [Never probe into a live repo](feedback_never_probe_into_app_repo.md) — prove a directory guard RED against mkdtemp in a finally, never touch-then-rm inside the repo under test
+- [Pre-registration dies on unpinned params](feedback_preregistration_free_params.md) — verdict gated on episodes<5 while `gap` was unspecified; same buys gave 2-6 episodes
