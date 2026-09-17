@@ -1,17 +1,24 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { Settings, Timeframe } from '../composables/useSettings';
+import type { ReplayTabState, Timeframe } from '../composables/useSettings';
+import { LIVE_INTERVALS_MS, LIVE_INTERVAL_LABEL } from '../lib/liveIntervals';
 import DateField from './DateField.vue';
 import { minAvailableDate, maxAvailableDate, previousTradingDay, nextTradingDay } from '../lib/time';
 
 const props = defineProps<{
-    settings: Settings;
+    // ReplayTabState, not Settings: `live`/`liveMs` are tab-level, and every
+    // caller already passes the tab state.
+    settings: ReplayTabState;
     loading: boolean;
     errorMsg: string | null;
     playing: boolean;
     atReplayEnd: boolean;
     canPlay: boolean;
     watchlistOpen: boolean;
+    /** Whether the market is open now; drives the armed-vs-ticking state. */
+    marketOpen: boolean;
+    /** Reason the last live tick failed, or null. */
+    liveError: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -28,6 +35,8 @@ const emit = defineEmits<{
     'replay-restart':        [];
     'update:watchlist-open': [v: boolean];
     'open-news':             [];
+    'update:live':   [v: boolean];
+    'update:liveMs': [v: number];
 }>();
 
 // Computed at component setup. The cutoff (10pm ET) is rare enough to justify
@@ -48,6 +57,30 @@ const canGoNext = computed(() => {
 
 // Daily mode always shows the last year, so the date input/nav are inert there.
 const dailyLocked = computed(() => props.settings.timeframe === 'daily');
+// Live pins the tab to the current session, which locks the SAME controls for a
+// different reason. Kept separate from dailyLocked so the tooltip can say which
+// one fired — reusing dailyLocked alone tells a minute-timeframe live user that
+// "Daily view shows the last year", which is simply false.
+const dateLocked = computed(() => dailyLocked.value || props.settings.live);
+const dateLockReason = computed(() => {
+    if (props.settings.live) return 'Live follows the current session — turn Live off to pick a date';
+    if (dailyLocked.value) return 'Daily view shows the last year — date is set automatically';
+    return '';
+});
+
+/** Ticking / armed-but-closed / failing must be three visibly different things. */
+const liveClass = computed(() => ({
+    on:    props.settings.live,
+    armed: props.settings.live && !props.marketOpen && !props.liveError,
+    warn:  props.settings.live && props.liveError !== null,
+}));
+const liveTitle = computed(() => {
+    if (props.settings.replay.enabled) return 'Turn replay off to go live — replay walks a past session, Live follows the current one';
+    if (!props.settings.live) return 'Refresh this tab on a timer and follow the current session';
+    if (props.liveError) return `Last refresh failed: ${props.liveError}`;
+    if (!props.marketOpen) return 'Live — waiting for the open; nothing new to fetch while the market is shut';
+    return 'Live — refreshing on a timer';
+});
 
 function navigate(direction: -1 | 1) {
     const target = direction === -1
@@ -76,7 +109,7 @@ function navigate(direction: -1 | 1) {
         <div class="datenav">
             <button
                 class="navbtn"
-                :disabled="loading || dailyLocked"
+                :disabled="loading || dateLocked"
                 title="Previous trading day"
                 @click="navigate(-1)"
             >◀</button>
@@ -86,13 +119,13 @@ function navigate(direction: -1 | 1) {
                 :model-value="settings.date"
                 :min="minDate"
                 :max="maxDate"
-                :disabled="dailyLocked"
-                :title="dailyLocked ? 'Daily view shows the last year — date is set automatically' : ''"
+                :disabled="dateLocked"
+                :title="dateLockReason"
                 @update:model-value="emit('update:date', $event)"
             />
             <button
                 class="navbtn"
-                :disabled="loading || !canGoNext || dailyLocked"
+                :disabled="loading || !canGoNext || dateLocked"
                 title="Next trading day"
                 @click="navigate(1)"
             >▶</button>
@@ -145,13 +178,28 @@ function navigate(direction: -1 | 1) {
             @click="emit('open-news')"
         >News</button>
 
+        <button class="tog live" :class="liveClass" :title="liveTitle"
+            :disabled="settings.replay.enabled"
+            @click="emit('update:live', !settings.live)">Live</button>
+        <select
+            v-if="settings.live"
+            class="cadence"
+            :value="settings.liveMs"
+            title="How often this tab refreshes"
+            @change="emit('update:liveMs', Number(($event.target as HTMLSelectElement).value))"
+        >
+            <option v-for="ms in LIVE_INTERVALS_MS" :key="ms" :value="ms">{{ LIVE_INTERVAL_LABEL[ms] }}</option>
+        </select>
+
         <button
             class="tog replay-btn"
             :class="{ on: settings.replay.enabled }"
-            :disabled="settings.timeframe !== 'minute'"
-            :title="settings.timeframe === 'minute'
-                ? 'Toggle replay mode'
-                : 'Replay is minute-only'"
+            :disabled="settings.timeframe !== 'minute' || settings.live"
+            :title="settings.live
+                ? 'Turn Live off to replay — Live follows the current session, replay walks a past one'
+                : settings.timeframe === 'minute'
+                    ? 'Toggle replay mode'
+                    : 'Replay is minute-only'"
             @click="emit('update:replay-enabled', !settings.replay.enabled)"
         >Replay</button>
 
@@ -193,6 +241,13 @@ function navigate(direction: -1 | 1) {
 </template>
 
 <style scoped>
+.live.armed { background: transparent; border-color: var(--accent); color: var(--accent); }
+.live.warn  { background: transparent; border-color: var(--red, #ef4444); color: var(--red, #ef4444); }
+.cadence {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: var(--r); font-size: 12px; padding: 3px 4px;
+}
+
 .topbar {
     display: flex;
     align-items: center;

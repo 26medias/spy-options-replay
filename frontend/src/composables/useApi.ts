@@ -88,6 +88,22 @@ export function fetchQuotes(symbols: string[]): Promise<QuotesResponse> {
     return get<QuotesResponse>(`/quotes?symbols=${encodeURIComponent(symbols.join(','))}`);
 }
 
+/**
+ * Market status WITHOUT asking for quotes.
+ *
+ * `/quotes` also carries it, but that poll is gated on the auto-refresh toggle,
+ * on a panel being open, and on at least one symbol being selected — and it
+ * returns early on an empty symbol union BEFORE writing the status. Anything
+ * that needs to know whether the market is open, and does not want quotes, has
+ * to ask here or it sits on a seeded 'closed' all day.
+ *
+ * Takes a signal, unlike fetchQuotes: a hung request must not outlive the
+ * toggle that started it.
+ */
+export function fetchMarketStatus(signal?: AbortSignal): Promise<MarketStatus> {
+    return get<MarketStatus>('/market-status', signal);
+}
+
 export type NewsArticle = {
     id: string;
     title: string;

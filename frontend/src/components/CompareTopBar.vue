@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { COMPARE_TFS, TF_LABEL, type CompareTf } from '../lib/timeframes';
 import DateField from './DateField.vue';
 import { minAvailableDate, maxAvailableDate } from '../lib/time';
+import { LIVE_INTERVALS_MS, LIVE_INTERVAL_LABEL } from '../lib/liveIntervals';
 import type { WatchlistTabState } from '../composables/useSettings';
 import type { Aggregate, MemberInfo, SkippedEntry } from '../composables/useApi';
 import { formatValue } from '../lib/portfolio';
@@ -26,6 +27,10 @@ const props = defineProps<{
     errorSymbol: string | null;
     errorIndex:  string | null;
     watchlistOpen: boolean;
+    /** Whether the market is open now; drives the armed-vs-ticking state. */
+    marketOpen: boolean;
+    /** Reason the last live tick failed, or null. */
+    liveError: string | null;
 }>();
 
 // Declared for the type contract only; the template emits with `$emit`.
@@ -40,10 +45,27 @@ defineEmits<{
     'update:showOption':      [v: boolean];
     'update:aggregate':       [v: Aggregate];
     'update:watchlistOpen':   [v: boolean];
+    'update:live':   [v: boolean];
+    'update:liveMs': [v: number];
 }>();
 
 const minDate = minAvailableDate();
-const maxDate = maxAvailableDate();
+/** A getter, not a const: a tab left open across the ET rollover would keep the
+ *  max from the day it mounted, and a live tab pinned past it fails the clamp. */
+const maxDate = computed(() => maxAvailableDate());
+
+/** Ticking / armed-but-closed / failing must be three visibly different things. */
+const liveClass = computed(() => ({
+    on:    props.settings.live,
+    armed: props.settings.live && !props.marketOpen && !props.liveError,
+    warn:  props.settings.live && props.liveError !== null,
+}));
+const liveTitle = computed(() => {
+    if (!props.settings.live) return 'Refresh this tab on a timer and follow the current session';
+    if (props.liveError) return `Last refresh failed: ${props.liveError}`;
+    if (!props.marketOpen) return 'Live — waiting for the open; nothing new to fetch while the market is shut';
+    return 'Live — refreshing on a timer';
+});
 
 
 const selfIncluded = computed(() =>
@@ -115,8 +137,22 @@ const skippedDetail = computed(() => props.skipped
             :model-value="settings.date"
             :min="minDate"
             :max="maxDate"
+            :disabled="settings.live"
+            :title="settings.live ? 'Live follows the current session — turn Live off to pick a date' : ''"
             @update:model-value="$emit('update:date', $event)"
         />
+
+        <button class="tog live" :class="liveClass" :title="liveTitle"
+            @click="$emit('update:live', !settings.live)">Live</button>
+        <select
+            v-if="settings.live"
+            class="cadence"
+            :value="settings.liveMs"
+            title="How often this tab refreshes. Per tab: this one refetches the symbol, the index across every member, and the option series."
+            @change="$emit('update:liveMs', Number(($event.target as HTMLSelectElement).value))"
+        >
+            <option v-for="ms in LIVE_INTERVALS_MS" :key="ms" :value="ms">{{ LIVE_INTERVAL_LABEL[ms] }}</option>
+        </select>
 
         <div class="toggles">
             <button
@@ -161,6 +197,12 @@ const skippedDetail = computed(() => props.skipped
 </template>
 
 <style scoped>
+.live.armed { background: transparent; border-color: var(--accent); color: var(--accent); }
+.live.warn  { background: transparent; border-color: var(--red, #ef4444); color: var(--red, #ef4444); }
+.cadence {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: var(--r); font-size: 12px; padding: 3px 4px;
+}
 .topbar {
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
     padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--surface);

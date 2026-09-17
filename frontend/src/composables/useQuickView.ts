@@ -1,4 +1,7 @@
 import { ref, shallowRef, computed, watch, onScopeDispose, type ComputedRef, type Ref } from 'vue';
+import { useLiveClock } from './useLiveClock';
+import { useWatchlists } from './useWatchlists';
+import { maxAvailableDate } from '../lib/time';
 import { fetchSeries, type Bar, type McPoint } from './useApi';
 import type { QuickViewTabState } from './useSettings';
 
@@ -43,12 +46,23 @@ export function useQuickView(
     getSymbols: () => string[],
     getActive: () => boolean,
     fetcher: typeof fetchSeries = fetchSeries,
+    /** Identifies this tab to the shared live clock. */
+    tabId: string = 'quickview',
+    /**
+     * Writes a new date back to tab state. Injected because this composable only
+     * ever RECEIVES state through a getter — without it the live re-pin would
+     * have to live in the component, splitting suspension logic across two
+     * layers.
+     */
+    repin: (date: string) => void = () => {},
 ): {
     panes: ComputedRef<PaneData[]>;
     loading: Ref<boolean>;
     failedCount: ComputedRef<number>;
     oldestFetchAt: ComputedRef<number | null>;
     reload: (which: 'failed' | 'all') => Promise<void>;
+    lastLiveAt: Ref<number | null>;
+    liveError: Ref<string | null>;
 } {
     /**
      * Shallow on purpose. Entries are never mutated in place — a changed pane is
@@ -114,9 +128,12 @@ export function useQuickView(
         return out;
     });
 
-    async function fetchOne(symbol: string, seq: number, signal: AbortSignal) {
+    async function fetchOne(symbol: string, seq: number, signal: AbortSignal, silent = false) {
         const s = getState();
-        inFlight.value += 1;
+        // A silent pass never touches inFlight, and so never lights `loading`,
+        // which the header renders. A live refresh must be invisible unless it
+        // changes the chart.
+        if (!silent) inFlight.value += 1;
         try {
             const res = await fetcher(symbol, s.date, s.tf, signal);
             if (seq !== passSeq) return;
@@ -128,12 +145,18 @@ export function useQuickView(
             if (seq !== passSeq || isAbort(e)) return;
             // One symbol failing is the expected case, not a tab failure: the
             // reference endpoint 502s in bursts. Every other pane keeps its data.
-            put(symbol, {
-                symbol, status: 'error', bars: [], mc: [], truncated: false,
-                error: e instanceof Error ? e.message : String(e), fetchedAt: null,
-            });
+            // A silent tick must not blank a pane that is still correct: keep
+            // the last-good bars and let the tab surface the failure on its
+            // toggle instead.
+            const prev = entries.value.get(symbol);
+            put(symbol, silent && prev
+                ? { ...prev, status: 'error', error: e instanceof Error ? e.message : String(e) }
+                : {
+                    symbol, status: 'error', bars: [], mc: [], truncated: false,
+                    error: e instanceof Error ? e.message : String(e), fetchedAt: null,
+                });
         } finally {
-            inFlight.value -= 1;
+            if (!silent) inFlight.value -= 1;
         }
     }
 
@@ -143,7 +166,7 @@ export function useQuickView(
      * Six at a time, and the workers re-check the generation between items so a
      * new pass discards the queued-but-unstarted remainder of the old one.
      */
-    async function runPass(targets: string[]) {
+    async function runPass(targets: string[], opts: { silent?: boolean } = {}) {
         const seq = ++passSeq;
         abort?.abort();
         abort = null;
@@ -159,19 +182,73 @@ export function useQuickView(
         abort = ctl;
         // Bars and mc keep their identity through the loading flip, so a pane the
         // chart already drew is not re-`setData`n just because it is refreshing.
-        for (const sym of queue) {
-            const prev = entries.value.get(sym);
-            if (prev) put(sym, { ...prev, status: 'loading', error: null });
+        // A SILENT pass leaves every pane's status alone. Flipping them to
+        // 'loading' would repaint the whole grid's status chrome on every
+        // cadence, and the header's loading text with it.
+        if (!opts.silent) {
+            for (const sym of queue) {
+                const prev = entries.value.get(sym);
+                if (prev) put(sym, { ...prev, status: 'loading', error: null });
+            }
         }
 
         const workers = Array.from({ length: Math.min(CONCURRENCY, queue.length) }, async () => {
             while (queue.length > 0) {
                 if (seq !== passSeq) return;
-                await fetchOne(queue.shift()!, seq, ctl.signal);
+                await fetchOne(queue.shift()!, seq, ctl.signal, opts.silent === true);
             }
         });
         await Promise.all(workers);
     }
+
+    // ---- live refresh --------------------------------------------------------
+    /** Epoch ms of the last SUCCESSFUL tick; null until one lands. */
+    const lastLiveAt = ref<number | null>(null);
+    /** Reason the last tick failed, or null. Drives the button's warn state. */
+    const liveError = ref<string | null>(null);
+    let liveOff: (() => void) | null = null;
+    let liveConsumerOff: (() => void) | null = null;
+
+    /**
+     * One live pass. Silent by design: it does NOT go through the loading ref the
+     * header renders, so a background refresh cannot strobe "Loading…" every
+     * cadence on a tab the user is watching. A failure keeps the last-good panes
+     * and surfaces on the toggle instead of the error banner.
+     */
+    async function liveTick() {
+        if (memberTimer !== null) return;   // a member edit is mid-debounce
+        if (loading.value) return;          // a foreground load owns the panes
+
+        // A live tab follows the session. The date is re-pinned HERE as well as on
+        // hydrate, because an app left open across a rollover never re-hydrates.
+        const max = maxAvailableDate();
+        if (getState().date !== max) { repin(max); return; }   // the date watcher refetches
+
+        try {
+            await runPass(getSymbols(), { silent: true });
+            const bad = panes.value.find((p) => p.status === 'error');
+            if (bad) { liveError.value = bad.error ?? 'refresh failed'; return; }
+            liveError.value = null;
+            // Stamped on SUCCESS only: "2s ago" over frozen panes is exactly the
+            // lie this readout exists to prevent.
+            lastLiveAt.value = Date.now();
+        } catch (e) {
+            liveError.value = e instanceof Error ? e.message : 'refresh failed';
+        }
+    }
+
+    watch(() => getState().live && getActive(), (on) => {
+        if (on) {
+            const clock = useLiveClock();
+            liveOff = clock.registerLiveTab(tabId, liveTick, () => getState().liveMs);
+            liveConsumerOff = useWatchlists().registerLiveConsumer();
+            void liveTick();   // immediate feedback; the click must do something
+        } else {
+            liveOff?.(); liveOff = null;
+            liveConsumerOff?.(); liveConsumerOff = null;
+            liveError.value = null;
+        }
+    }, { immediate: true });
 
     /** Refetch every error pane (`failed`) or every symbol (`all`). */
     async function reload(which: 'failed' | 'all') {
@@ -236,7 +313,10 @@ export function useQuickView(
         if (memberTimer) clearTimeout(memberTimer);
         passSeq++;
         abort?.abort();
+        // A global registry is a leak surface a closed tab can survive in.
+        liveOff?.();
+        liveConsumerOff?.();
     }, true);
 
-    return { panes, loading, failedCount, oldestFetchAt, reload };
+    return { panes, loading, failedCount, oldestFetchAt, reload, lastLiveAt, liveError };
 }

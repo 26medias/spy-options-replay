@@ -25,6 +25,7 @@ const BASE: WatchlistTabState = {
     showSymbolPrice: true, showIndexPrice: true, showSymbolMc: true, showIndexMc: true,
     showOption: false, ctype: 'call', aggregate: 'index',
     watchlistOpen: true, watchlistSelectedIds: [],
+    live: false, liveMs: 30_000,
 };
 
 const bar = (t: number) => ({ t, o: 1, h: 1, l: 1, c: 1, v: 1 });

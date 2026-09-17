@@ -7,6 +7,7 @@ import StatsPanel from './StatsPanel.vue';
 import WatchlistPanel from './WatchlistPanel.vue';
 import { useCompare } from '../composables/useCompare';
 import { useWatchlists } from '../composables/useWatchlists';
+import { maxAvailableDate } from '../lib/time';
 import { useTabs, type Tab } from '../composables/useTabs';
 import type { ContractType, WatchlistTabState } from '../composables/useSettings';
 import { optionsHistoryStart, type ExpiryMode } from '../lib/optionExpiry';
@@ -27,6 +28,10 @@ const compare = useCompare(
     () => settings.value,
     () => memberSymbols.value,
     () => props.isActive,
+    props.tab.id,
+    // The live re-pin has to WRITE the date; useCompare only receives state
+    // through a getter.
+    (date) => patch({ date }),
 );
 
 // The wall the chain gates on, for the panel's notice. Read once per mount: it
@@ -113,6 +118,8 @@ const indexEmpty = computed(() =>
             :error-symbol="compare.errorSymbol.value"
             :error-index="compare.errorIndex.value"
             :watchlist-open="settings.watchlistOpen"
+            :market-open="watchlists.marketOpen.value"
+            :live-error="compare.liveError.value"
             @update:symbol="(v) => v && patch({ symbol: v })"
             @update:date="(v) => v && patch({ date: v })"
             @update:tf="(v) => patch({ tf: v })"
@@ -123,6 +130,8 @@ const indexEmpty = computed(() =>
             @update:show-option="(v) => patch({ showOption: v })"
             @update:aggregate="(v) => patch({ aggregate: v })"
             @update:watchlist-open="(v) => patch({ watchlistOpen: v })"
+            @update:live="(v) => patch({ live: v, ...(v ? { date: maxAvailableDate() } : {}) })"
+            @update:live-ms="(v) => patch({ liveMs: v })"
         />
 
         <main class="main">

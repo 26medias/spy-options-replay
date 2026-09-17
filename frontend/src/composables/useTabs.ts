@@ -6,6 +6,7 @@ import {
     type ReplayTabState, type WatchlistTabState, type QuickViewTabState,
 } from './useSettings';
 import { maxAvailableDate } from '../lib/time';
+import { clampLiveMs } from '../lib/liveIntervals';
 import { isCompareTf } from '../lib/timeframes';
 import { useWatchlists } from './useWatchlists';
 
@@ -98,6 +99,14 @@ function hydrate(kind: TabKind, raw: string): TabState {
     const s = state as ReplayTabState & WatchlistTabState & QuickViewTabState;
     const max = maxAvailableDate();
     if (!s.date || s.date > max) s.date = max;
+    // A LIVE tab follows the current session, so a stale date must be pulled
+    // FORWARD as well. The clamp above only rejects future dates, so without
+    // this a tab left live on Friday reopens on Monday still refetching
+    // Friday's session while its badge reads Live.
+    if (s.live) s.date = max;
+    // A cadence outside the offered set — hand-edited, or written by a build
+    // with different choices — would drive an interval no control can show.
+    s.liveMs = clampLiveMs(s.liveMs);
 
     // A persisted tf that was later renamed or removed would reach windowFor and 400.
     if (kind === 'watchlist' && !isCompareTf(s.tf)) s.tf = WATCHLIST_DEFAULTS.tf;

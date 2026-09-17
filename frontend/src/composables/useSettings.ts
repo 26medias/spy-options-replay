@@ -1,4 +1,5 @@
 import { todayISO } from '../lib/time';
+import { LIVE_MS_DEFAULT } from '../lib/liveIntervals';
 import { type CompareTf } from '../lib/timeframes';
 import { type ExpiryMode } from '../lib/optionExpiry';
 import { type Aggregate } from './useApi';
@@ -72,6 +73,16 @@ export interface ReplayTabState extends Settings {
      * and the rename never survives a restart.
      */
     title?: string;
+    /**
+     * Live refresh: follow the current session and refetch on a timer.
+     * Defaulted primitives, NOT optional — a defaulted key lands in
+     * `Object.keys(...)` and so passes useTabs' allow-lists automatically, the
+     * thing `expiryMode`, `chartRange` and `title` each had to be hand-listed
+     * for. `liveMs` is per tab on purpose: a 33-member watchlist index and a
+     * single Quick View pane do not deserve the same cadence.
+     */
+    live:   boolean;
+    liveMs: number;
 }
 export interface WatchlistTabState {
     symbol: string;
@@ -107,6 +118,16 @@ export interface WatchlistTabState {
      * and the rename never survives a restart.
      */
     title?: string;
+    /**
+     * Live refresh: follow the current session and refetch on a timer.
+     * Defaulted primitives, NOT optional — a defaulted key lands in
+     * `Object.keys(...)` and so passes useTabs' allow-lists automatically, the
+     * thing `expiryMode`, `chartRange` and `title` each had to be hand-listed
+     * for. `liveMs` is per tab on purpose: a 33-member watchlist index and a
+     * single Quick View pane do not deserve the same cadence.
+     */
+    live:   boolean;
+    liveMs: number;
 }
 
 export const REPLAY_DEFAULTS: ReplayTabState = {
@@ -115,6 +136,8 @@ export const REPLAY_DEFAULTS: ReplayTabState = {
     // the main thing a replay tab is for.
     watchlistOpen: true,
     watchlistSelectedIds: null,
+    live:   false,
+    liveMs: LIVE_MS_DEFAULT,
 };
 /**
  * MUST STAY FLAT. defaultsFor() shallow-spreads this, so any array or object
@@ -138,6 +161,8 @@ export const WATCHLIST_DEFAULTS: WatchlistTabState = {
     ctype:  'call',
     watchlistOpen: true,
     watchlistSelectedIds: null,
+    live:   false,
+    liveMs: LIVE_MS_DEFAULT,
 };
 
 export interface QuickViewTabState {
@@ -156,6 +181,16 @@ export interface QuickViewTabState {
      * and the rename never survives a restart.
      */
     title?: string;
+    /**
+     * Live refresh: follow the current session and refetch on a timer.
+     * Defaulted primitives, NOT optional — a defaulted key lands in
+     * `Object.keys(...)` and so passes useTabs' allow-lists automatically, the
+     * thing `expiryMode`, `chartRange` and `title` each had to be hand-listed
+     * for. `liveMs` is per tab on purpose: a 33-member watchlist index and a
+     * single Quick View pane do not deserve the same cadence.
+     */
+    live:   boolean;
+    liveMs: number;
 }
 
 /**
@@ -172,4 +207,6 @@ export const QUICKVIEW_DEFAULTS: QuickViewTabState = {
     watchlistOpen: true,
     watchlistSelectedIds: null,
     markerTs: null,
+    live:   false,
+    liveMs: LIVE_MS_DEFAULT,
 };

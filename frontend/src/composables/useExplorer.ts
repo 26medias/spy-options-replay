@@ -262,13 +262,22 @@ export function useExplorer(settings: () => Settings, isActive: () => boolean) {
         return below[0] ?? [...ks].sort((a, b) => a - b)[0] ?? null;
     }
 
-    async function loadUnderlying() {
+    /**
+     * `silent` is for the live refresh: it must not light `loading` (the header
+     * renders "Loading…" and disables the date nav from it), must not clear the
+     * user's error banner, and must not reset the option chain or the active
+     * trade — a background refetch that dropped the contract the user is
+     * watching would be worse than not refreshing at all.
+     */
+    async function loadUnderlying(silent = false) {
         const seq = ++underlyingSeq;
-        errorMsg.value = null;
-        loading.value = true;
-        activeTradeId.value = null;
-        mc.value = null;
-        resetChain();
+        if (!silent) {
+            errorMsg.value = null;
+            loading.value = true;
+            activeTradeId.value = null;
+            mc.value = null;
+            resetChain();
+        }
         try {
             const s = settings();
             // Daily shows a fixed 1-year window ending at the latest available date,
@@ -277,8 +286,12 @@ export function useExplorer(settings: () => Settings, isActive: () => boolean) {
             const bars = await fetchUnderlying(s.symbol, chartDate, s.timeframe);
             if (seq !== underlyingSeq) return;          // stale; abandon
             underlyingBars.value = bars;
-            dataVersion.value++;
-            if (!bars.length) errorMsg.value = `No data for ${s.symbol} on this date.`;
+            // A successful silent refresh clears a stale banner but never raises
+            // one; and it must not bump dataVersion, which ChartStack treats as
+            // "a fresh load" and refits the viewport from.
+            if (silent) errorMsg.value = null;
+            else dataVersion.value++;
+            if (!bars.length && !silent) errorMsg.value = `No data for ${s.symbol} on this date.`;
             // MC is auxiliary: fire-and-handle independently. Failure
             // does not surface in errorMsg or affect underlyingBars rendering.
             void fetchMarketcycle(s.symbol, chartDate, s.timeframe)
@@ -289,9 +302,16 @@ export function useExplorer(settings: () => Settings, isActive: () => boolean) {
                 });
         } catch (e) {
             if (seq !== underlyingSeq) return;          // don't surface stale errors
-            errorMsg.value = e instanceof Error ? e.message : 'Unknown error';
+            // A silent failure is surfaced on the Live toggle by the caller, not
+            // in the banner the user has to dismiss every cadence.
+            if (!silent) {
+                errorMsg.value = e instanceof Error ? e.message : 'Unknown error';
+                return;   // every caller uses `void loadUnderlying()`; rethrowing
+                          // here would turn each failure into an unhandled rejection.
+            }
+            throw e;      // silent: the live tick catches it and marks the toggle
         } finally {
-            if (seq === underlyingSeq) loading.value = false;
+            if (seq === underlyingSeq && !silent) loading.value = false;
         }
     }
 

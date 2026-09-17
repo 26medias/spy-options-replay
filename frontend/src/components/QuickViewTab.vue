@@ -8,6 +8,7 @@ import { useWatchlists } from '../composables/useWatchlists';
 import { useTabs, type Tab } from '../composables/useTabs';
 import type { QuickViewTabState } from '../composables/useSettings';
 import { paneOrder } from '../lib/paneOrder';
+import { maxAvailableDate } from '../lib/time';
 
 const props = defineProps<{ tab: Tab; isActive: boolean }>();
 
@@ -36,6 +37,12 @@ const qv = useQuickView(
     () => settings.value,
     () => memberSymbols.value,
     () => props.isActive,
+    undefined,
+    props.tab.id,
+    // The live re-pin needs to WRITE the date, and the composable only ever
+    // receives state through a getter. Injecting the writer keeps the decision
+    // inside the composable rather than splitting suspension across two layers.
+    (date) => patch({ date }),
 );
 
 function patch(partial: Partial<QuickViewTabState>) {
@@ -122,10 +129,17 @@ onBeforeUnmount(() => {
             :marker-ts="settings.markerTs ?? null"
             :is-active="isActive"
             :watchlist-open="settings.watchlistOpen"
+            :live="settings.live"
+            :live-ms="settings.liveMs"
+            :market-open="watchlists.marketOpen.value"
+            :live-error="qv.liveError.value"
+            :last-live-at="qv.lastLiveAt.value"
             @update:date="(v) => v && patch({ date: v })"
             @update:tf="(v) => patch({ tf: v })"
             @update:mode="(v) => patch({ mode: v })"
             @update:watchlist-open="(v) => patch({ watchlistOpen: v })"
+            @update:live="(v) => patch({ live: v, ...(v ? { date: maxAvailableDate() } : {}) })"
+            @update:live-ms="(v) => patch({ liveMs: v })"
             @clear-marker="patch({ markerTs: null })"
             @reload="(which) => void qv.reload(which)"
         />

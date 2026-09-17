@@ -1,6 +1,6 @@
 import { ref, computed, watch } from 'vue';
 import { createGlobalState, useDocumentVisibility } from '@vueuse/core';
-import { fetchQuotes, type NormalizedQuote, type MarketStatus } from './useApi';
+import { fetchMarketStatus, fetchQuotes, type NormalizedQuote, type MarketStatus } from './useApi';
 import { desktop, type Watchlist } from './useDesktop';
 
 // Module-level stale-request guard, mirroring the per-instance guards in useExplorer.
@@ -167,7 +167,10 @@ export const useWatchlists = createGlobalState(() => {
             const m = new Map(quotes.value);
             for (const q of res.quotes) m.set(q.symbol, q);
             quotes.value = m;
-            market.value = { market: res.market, earlyHours: res.earlyHours, afterHours: res.afterHours, serverTime: res.serverTime };
+            // NOT written here any more. `market` has exactly one writer, the
+            // status poll below. Two unguarded writers meant a slow response
+            // landing after a fresh one reverted the value — which at 09:30
+            // flips the live cadence back to the overnight one for a cycle.
             // Stamped on SUCCESS only. "Last refreshed" has to mean "how old are
             // the numbers on screen" — bumping it on a failed poll would show a
             // reassuring "2s ago" over quotes that have been frozen for an hour.
@@ -192,10 +195,67 @@ export const useWatchlists = createGlobalState(() => {
     // rename or an edit to a non-selected list doesn't trigger a redundant fetch).
     watch(() => symbolUnion.value.join(','), () => { if (shouldPoll.value) void refresh(); });
 
+    // ---- market status, on its own path -------------------------------------
+    // Deliberately NOT folded into refresh(): that returns early on an empty
+    // symbol union before the market write, so a tab that wants the session
+    // state but no quotes would sit on the seed 'closed' forever.
+    let liveSeq = 0;
+    const liveConsumers = ref(0);
+
+    /** A live tab registers here so status keeps polling with quotes off. */
+    function registerLiveConsumer(): () => void {
+        liveConsumers.value += 1;
+        let done = false;
+        return () => {
+            if (done) return;
+            done = true;
+            liveConsumers.value = Math.max(0, liveConsumers.value - 1);
+        };
+    }
+
+    /** True once a real answer has landed, so a failure can keep the last one. */
+    const marketKnown = ref(false);
+    const shouldPollStatus = computed(() =>
+        (consumers.value.size > 0 || liveConsumers.value > 0) && visible.value === 'visible');
+    let statusTimer: ReturnType<typeof setTimeout> | null = null;
+    let statusAbort: AbortController | null = null;
+
+    async function refreshStatus() {
+        const seq = ++liveSeq;
+        statusAbort?.abort();
+        statusAbort = new AbortController();
+        try {
+            const res = await fetchMarketStatus(statusAbort.signal);
+            if (seq !== liveSeq) return;
+            market.value = res;
+            marketKnown.value = true;
+        } catch (e) {
+            if (seq !== liveSeq) return;
+            // Keep the last known status. The seed is 'closed', so treating a
+            // failure as authoritative would silently halve the live cadence for
+            // a whole session behind an unreachable route.
+            console.error('market status failed', e);
+        }
+    }
+
+    function scheduleStatus() {
+        if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
+        if (!shouldPollStatus.value) return;
+        statusTimer = setTimeout(async () => { await refreshStatus(); scheduleStatus(); }, 60_000);
+    }
+
+    watch(shouldPollStatus, (on) => {
+        if (on) void refreshStatus().then(scheduleStatus);
+        else if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
+    }, { immediate: true });
+
+    /** Open unless we positively know otherwise — see refreshStatus's catch. */
+    const marketOpen = computed(() => (marketKnown.value ? market.value.market === 'open' : true));
+
     void load();
 
     return {
-        watchlists, quotes, market, ui, lastRefreshAt,
+        watchlists, quotes, market, marketOpen, marketKnown, registerLiveConsumer, ui, lastRefreshAt,
         symbolUnion, listsFor,
         createList, renameList, removeList, addSymbol, removeSymbol,
         toggleCollapsed, setAutoRefresh, setShowPortfolio, registerConsumer,

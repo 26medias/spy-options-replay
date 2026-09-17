@@ -7,6 +7,9 @@ import { useOptionChain } from './useOptionChain';
 import { usePositions } from './usePositions';
 import { optionsHistoryStart } from '../lib/optionExpiry';
 import { isIntradayTf } from '../lib/timeframes';
+import { maxAvailableDate } from '../lib/time';
+import { useLiveClock } from './useLiveClock';
+import { useWatchlists } from './useWatchlists';
 import type { WatchlistTabState } from './useSettings';
 
 const MEMBER_DEBOUNCE_MS = 500;
@@ -24,6 +27,13 @@ export function useCompare(
     settings: () => WatchlistTabState,
     members: () => string[],
     isActive: () => boolean,
+    /** Identifies this tab to the shared live clock. */
+    tabId: string = 'watchlist',
+    /**
+     * Writes a new date back to tab state. Injected because this composable only
+     * RECEIVES state through a getter, and the live re-pin has to write one.
+     */
+    repin: (date: string) => void = () => {},
 ) {
     // A singleton, so every watchlist tab values against the same holdings.
     const positions = usePositions();
@@ -73,30 +83,47 @@ export function useCompare(
 
     const isAbort = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
 
-    async function loadSymbol() {
+    async function loadSymbol(silent = false) {
         const s = settings();
         const seq = ++seriesSeq;
         // A seq guard discards the response but does not stop the work; without the
         // abort, clicking through six timeframes leaves six requests in flight.
         seriesAbort?.abort();
         seriesAbort = new AbortController();
-        loadingSymbol.value = true;
-        errorSymbol.value = null;
+        // A SILENT load is the live tick: it must not light `loading` (the header
+        // renders "Loading…" from it) and must not clear or set the error banner,
+        // which is dismissible and would reappear on every cadence during an
+        // upstream 502 burst. The tick surfaces failure on the Live toggle.
+        if (!silent) {
+            loadingSymbol.value = true;
+            errorSymbol.value = null;
+        }
         try {
             const res = await fetchSeries(s.symbol, s.date, s.tf, seriesAbort.signal);
             if (seq !== seriesSeq) return;
             symbolBars.value = res.bars;
             symbolMc.value = res.mc;
             truncatedSymbol.value = res.truncated;
-            dataVersion.value++;
+            // A SILENT load never RAISES the banner, but a successful one must
+            // clear it: leaving a stale "Failed to fetch" over a chart that has
+            // since refreshed is its own lie.
+            errorSymbol.value = null;
+            // dataVersion is "a fresh symbol load" — CompareChart refits the
+            // viewport off it. A live tick must not bump it, or a user scrolled
+            // back past a sliding window is snapped to the right edge every
+            // cadence.
+            if (!silent) dataVersion.value++;
         } catch (e) {
             if (seq !== seriesSeq || isAbort(e)) return;
+            // A silent failure keeps the last-good bars: blanking a chart that is
+            // still correct is worse than showing data one cadence old.
+            if (silent) throw e;
             errorSymbol.value = e instanceof Error ? e.message : String(e);
             symbolBars.value = [];
             symbolMc.value = [];
             truncatedSymbol.value = false;
         } finally {
-            if (seq === seriesSeq) loadingSymbol.value = false;
+            if (seq === seriesSeq && !silent) loadingSymbol.value = false;
         }
     }
 
@@ -110,7 +137,7 @@ export function useCompare(
         return out;
     });
 
-    async function loadIndex() {
+    async function loadIndex(silent = false) {
         const s = settings();
         const portfolio = s.aggregate === 'portfolio';
         // Held symbols are filtered HERE, not by the route, so an unheld name in a
@@ -130,8 +157,10 @@ export function useCompare(
             return;
         }
         indexAbort = new AbortController();
-        loadingIndex.value = true;
-        errorIndex.value = null;
+        if (!silent) {
+            loadingIndex.value = true;
+            errorIndex.value = null;
+        }
         try {
             const res = await fetchIndex(syms, s.date, s.tf, indexAbort.signal, {
                 mode: s.aggregate,
@@ -144,8 +173,10 @@ export function useCompare(
             skipped.value = res.skipped;
             truncatedIndex.value = res.truncated;
             limitedBy.value = res.limitedBy;
+            errorIndex.value = null;
         } catch (e) {
             if (seq !== indexSeq || isAbort(e)) return;
+            if (silent) throw e;   // keep the last-good index; the tick reports it
             // Independent of the symbol pane on purpose: one failing does not blank the other.
             errorIndex.value = e instanceof Error ? e.message : String(e);
             indexBars.value = [];
@@ -157,8 +188,12 @@ export function useCompare(
         }
     }
 
-    async function loadAll() {
-        await Promise.all([loadSymbol(), loadIndex()]);
+    async function loadAll(silent = false) {
+        // allSettled, not all: a silent tick where one side fails must still let
+        // the other apply, and the caller inspects the results itself.
+        const r = await Promise.allSettled([loadSymbol(silent), loadIndex(silent)]);
+        const failed = r.find((x) => x.status === 'rejected');
+        if (silent && failed) throw (failed as PromiseRejectedResult).reason;
     }
 
     // The chain is reset on the SAME watchers that reload the panes, ahead of the
@@ -215,9 +250,57 @@ export function useCompare(
 
     watch(isActive, (active) => {
         if (!active) return;
+        // Re-pin BEFORE replaying the dirty flags. Catch-up calls loadSymbol /
+        // loadIndex directly and so bypasses the live tick entirely — without
+        // this, a live tab left in the background overnight comes back and
+        // refetches yesterday's session while its toggle still reads Live.
+        if (settings().live) {
+            const max = maxAvailableDate();
+            if (settings().date !== max) {
+                repin(max);            // fires the date watcher, which reloads both
+                dirtySeries = dirtyIndex = false;
+                return;
+            }
+        }
         if (dirtySeries) { dirtySeries = false; void loadSymbol(); }
         if (dirtyIndex) { dirtyIndex = false; void loadIndex(); }
     });
+
+    // ---- live refresh --------------------------------------------------------
+    const lastLiveAt = ref<number | null>(null);
+    const liveError = ref<string | null>(null);
+    let liveOff: (() => void) | null = null;
+    let liveConsumerOff: (() => void) | null = null;
+
+    async function liveTick() {
+        // `loadingIndex` is FALSE while the member debounce is pending, so a tick
+        // landing in that 500ms window would call loadIndex() and the debounce
+        // would then fire it again — aborting the tick's own in-flight /index.
+        if (memberTimer !== null || loadingSymbol.value || loadingIndex.value) return;
+
+        const max = maxAvailableDate();
+        if (settings().date !== max) { repin(max); return; }   // the date watcher reloads
+
+        try {
+            await loadAll(true);         // silent: no spinner, no dismissible banner
+            liveError.value = null;
+            lastLiveAt.value = Date.now();   // SUCCESS only
+        } catch (e) {
+            liveError.value = e instanceof Error ? e.message : 'refresh failed';
+        }
+    }
+
+    watch(() => settings().live && isActive(), (on) => {
+        if (on) {
+            liveOff = useLiveClock().registerLiveTab(tabId, liveTick, () => settings().liveMs);
+            liveConsumerOff = useWatchlists().registerLiveConsumer();
+            void liveTick();
+        } else {
+            liveOff?.(); liveOff = null;
+            liveConsumerOff?.(); liveConsumerOff = null;
+            liveError.value = null;
+        }
+    }, { immediate: true });
 
     // A pending debounce would otherwise fire into a torn-down tab, and an
     // in-flight fetch would run to completion for a tab nobody can see.
@@ -226,6 +309,8 @@ export function useCompare(
         seriesAbort?.abort();
         indexAbort?.abort();
         chain.dispose();
+        liveOff?.();
+        liveConsumerOff?.();
     });
 
     return {
@@ -233,5 +318,6 @@ export function useCompare(
         members: memberInfo, skipped, truncated, limitedBy, heldInView,
         loadingSymbol, loadingIndex, errorSymbol, errorIndex, dataVersion,
         loadSymbol, loadIndex, loadAll, chain,
+        lastLiveAt, liveError,
     };
 }

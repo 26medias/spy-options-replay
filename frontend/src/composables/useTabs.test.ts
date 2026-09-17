@@ -455,4 +455,58 @@ describe('quickview tab state', () => {
         const row = rows.find((r) => r.id === id)!;
         expect(JSON.parse(row.state).title).toBe('Energy');
     });
+
+    it('pulls a LIVE tab forward to the latest available date', async () => {
+        // The clamp at hydrate only rejects FUTURE dates; it never advances a
+        // stale one. Without the live rule a tab left live on Friday reopens on
+        // Monday still refetching Friday's session, badge reading Live.
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        vi.spyOn(desktop, 'tabsList').mockResolvedValue([
+            { id: 'q1', kind: 'quickview', position: 0,
+              state: JSON.stringify({ tf: '15m', watchlistSelectedIds: [], live: true, date: '2026-08-03' }) },
+        ]);
+        const t = useTabs();
+        await t.init();
+        expect((t.tabs.value[0].state as { date: string }).date).toBe('2026-08-07');
+    });
+
+    it('leaves a NON-live tab on its stale date', async () => {
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        vi.spyOn(desktop, 'tabsList').mockResolvedValue([
+            { id: 'q1', kind: 'quickview', position: 0,
+              state: JSON.stringify({ tf: '15m', watchlistSelectedIds: [], live: false, date: '2026-08-03' }) },
+        ]);
+        const t = useTabs();
+        await t.init();
+        expect((t.tabs.value[0].state as { date: string }).date).toBe('2026-08-03');
+    });
+
+    it('clamps a persisted cadence outside the offered set', async () => {
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        vi.spyOn(desktop, 'tabsList').mockResolvedValue([
+            { id: 'w1', kind: 'watchlist', position: 0,
+              state: JSON.stringify({ symbol: 'SPY', tf: '1d', liveMs: 999 }) },
+        ]);
+        const t = useTabs();
+        await t.init();
+        expect((t.tabs.value[0].state as { liveMs: number }).liveMs).toBe(30_000);
+    });
+
+    it('round-trips live and liveMs on every tab kind', async () => {
+        const { useTabs } = await fresh();
+        const { desktop } = await import('./useDesktop');
+        const t = useTabs();
+        await t.init();
+        for (const kind of ['replay', 'watchlist', 'quickview'] as const) {
+            const id = await t.createTab(kind);
+            t.patchState(id, { live: true, liveMs: 60_000 });
+            await t.flush();
+            const row = (await desktop.tabsList()).find((r) => r.id === id)!;
+            const parsed = JSON.parse(row.state);
+            expect([kind, parsed.live, parsed.liveMs]).toEqual([kind, true, 60_000]);
+        }
+    });
 });

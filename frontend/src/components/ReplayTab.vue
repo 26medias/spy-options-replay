@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, onBeforeUnmount } from 'vue';
 import TopBar from './TopBar.vue';
 import ChartStack from './ChartStack.vue';
 import EntryPanel from './EntryPanel.vue';
@@ -9,6 +9,8 @@ import WatchlistPanel from './WatchlistPanel.vue';
 import NewsModal from './NewsModal.vue';
 import { useExplorer } from '../composables/useExplorer';
 import { useWatchlists } from '../composables/useWatchlists';
+import { useLiveClock } from '../composables/useLiveClock';
+import { maxAvailableDate } from '../lib/time';
 import { useTabs, type Tab } from '../composables/useTabs';
 import type { ReplayTabState } from '../composables/useSettings';
 import type { Timeframe, ContractType } from '../composables/useSettings';
@@ -21,6 +23,42 @@ const tabs = useTabs();
 const watchlists = useWatchlists();
 const settings = computed(() => props.tab.state as ReplayTabState);
 const explorer = useExplorer(() => settings.value, () => props.isActive);
+
+// ---- live refresh ----------------------------------------------------------
+const lastLiveAt = ref<number | null>(null);
+const liveError = ref<string | null>(null);
+let liveOff: (() => void) | null = null;
+let liveConsumerOff: (() => void) | null = null;
+
+async function liveTick() {
+    if (explorer.loading.value) return;             // a foreground load owns the chart
+    if (settings.value.replay.enabled) return;      // belt and braces; the UI forbids it
+    const max = maxAvailableDate();
+    // A live tab follows the session. Re-pinned here as well as on hydrate,
+    // because an app left open across a rollover never re-hydrates.
+    if (settings.value.date !== max) { patch({ date: max }); void explorer.loadUnderlying(); return; }
+    try {
+        await explorer.loadUnderlying(true);        // silent: no spinner, no banner
+        liveError.value = null;
+        lastLiveAt.value = Date.now();              // SUCCESS only
+    } catch (e) {
+        liveError.value = e instanceof Error ? e.message : 'refresh failed';
+    }
+}
+
+watch(() => settings.value.live && props.isActive, (on) => {
+    if (on) {
+        liveOff = useLiveClock().registerLiveTab(props.tab.id, liveTick, () => settings.value.liveMs);
+        liveConsumerOff = useWatchlists().registerLiveConsumer();
+        void liveTick();
+    } else {
+        liveOff?.(); liveOff = null;
+        liveConsumerOff?.(); liveConsumerOff = null;
+        liveError.value = null;
+    }
+}, { immediate: true });
+
+onBeforeUnmount(() => { liveOff?.(); liveConsumerOff?.(); });
 const newsOpen = ref(false);
 
 // The wall the chain gates on, for the panel's notice. Read once per mount: it
@@ -103,6 +141,10 @@ defineExpose({ explorer, getSettings: () => settings.value });
             :at-replay-end="explorer.atReplayEnd.value"
             :can-play="explorer.underlyingBars.value.length > 0"
             :watchlist-open="settings.watchlistOpen"
+            :market-open="watchlists.marketOpen.value"
+            :live-error="liveError"
+            @update:live="(v) => patch({ live: v, ...(v ? { date: maxAvailableDate() } : {}) })"
+            @update:live-ms="(v) => patch({ liveMs: v })"
             @update:watchlist-open="(v) => patch({ watchlistOpen: v })"
             @open-news="newsOpen = true"
             @clear-error="explorer.errorMsg.value = null"
