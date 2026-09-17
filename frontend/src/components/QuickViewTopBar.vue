@@ -3,7 +3,8 @@ import { computed } from 'vue';
 import { COMPARE_TFS, TF_LABEL, isIntradayTf, type CompareTf } from '../lib/timeframes';
 import DateField from './DateField.vue';
 import RefreshedAgo from './RefreshedAgo.vue';
-import { minAvailableDate, maxAvailableDate, etFormatTf } from '../lib/time';
+import { etFormatTf } from '../lib/time';
+import { useToday } from '../composables/useToday';
 import { LIVE_INTERVALS_MS, LIVE_INTERVAL_LABEL } from '../lib/liveIntervals';
 
 /**
@@ -49,13 +50,13 @@ defineEmits<{
     'update:liveMs': [v: number];
 }>();
 
-const minDate = minAvailableDate();
 /**
- * A getter, not a captured const. A tab left open across the ET midnight
- * rollover — or over a weekend — would otherwise keep a `max` from the day it
- * mounted, and a live tab pinned past it fails the field's own clamp.
+ * Refs that follow the wall clock, not a `computed` over a plain call — that
+ * reads no ref, so it caches the day the tab mounted. A tab left open across
+ * the ET midnight rollover would otherwise refuse today, and a live tab pinned
+ * past it fails the field's own clamp.
  */
-const maxDate = computed(() => maxAvailableDate());
+const { maxDate, minDate } = useToday();
 
 /**
  * Three visually distinct states, because two of them plus explanatory text is

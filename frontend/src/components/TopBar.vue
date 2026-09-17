@@ -3,7 +3,8 @@ import { computed } from 'vue';
 import type { ReplayTabState, Timeframe } from '../composables/useSettings';
 import { LIVE_INTERVALS_MS, LIVE_INTERVAL_LABEL } from '../lib/liveIntervals';
 import DateField from './DateField.vue';
-import { minAvailableDate, maxAvailableDate, previousTradingDay, nextTradingDay } from '../lib/time';
+import { previousTradingDay, nextTradingDay } from '../lib/time';
+import { useToday } from '../composables/useToday';
 
 const props = defineProps<{
     // ReplayTabState, not Settings: `live`/`liveMs` are tab-level, and every
@@ -39,12 +40,11 @@ const emit = defineEmits<{
     'update:liveMs': [v: number];
 }>();
 
-// Computed at component setup. The cutoff (10pm ET) is rare enough to justify
-// asking the user to refresh if they keep the app open across it.
-const maxDate = computed(() => maxAvailableDate());
-// The input had a `:max` but no lower bound, so the picker offered — and
-// `navigate(-1)` walked to — dates upstream serves nothing for.
-const minDate = minAvailableDate();
+// Reactive refs that follow the wall clock: an app left open overnight must
+// offer today's date without a restart. The input also needs a lower bound,
+// or the picker offers — and `navigate(-1)` walks to — dates upstream serves
+// nothing for.
+const { maxDate, minDate } = useToday();
 
 function setTimeframe(tf: Timeframe) {
     if (props.settings.timeframe === tf) return;

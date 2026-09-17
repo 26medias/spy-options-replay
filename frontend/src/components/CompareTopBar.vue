@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { COMPARE_TFS, TF_LABEL, type CompareTf } from '../lib/timeframes';
 import DateField from './DateField.vue';
-import { minAvailableDate, maxAvailableDate } from '../lib/time';
+import { useToday } from '../composables/useToday';
 import { LIVE_INTERVALS_MS, LIVE_INTERVAL_LABEL } from '../lib/liveIntervals';
 import type { WatchlistTabState } from '../composables/useSettings';
 import type { Aggregate, MemberInfo, SkippedEntry } from '../composables/useApi';
@@ -49,10 +49,10 @@ defineEmits<{
     'update:liveMs': [v: number];
 }>();
 
-const minDate = minAvailableDate();
-/** A getter, not a const: a tab left open across the ET rollover would keep the
- *  max from the day it mounted, and a live tab pinned past it fails the clamp. */
-const maxDate = computed(() => maxAvailableDate());
+/** Refs that follow the wall clock, not a `computed` over a plain call — that
+ *  reads no ref, so it caches the day the tab mounted, and a tab left open
+ *  across the ET rollover would refuse today (and fail a live tab's clamp). */
+const { maxDate, minDate } = useToday();
 
 /** Ticking / armed-but-closed / failing must be three visibly different things. */
 const liveClass = computed(() => ({
